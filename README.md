@@ -1,6 +1,8 @@
 # PolyU Thesis LaTeX
 
-An unofficial, anonymous-ready thesis template based on the PolyU [Research Postgraduate Student Handbook](https://www.polyu.edu.hk/gs/rpghandbook/ref-regulations-format-thesis/). It includes the required front matter and examples of common academic content. This community project is not affiliated with or endorsed by The Hong Kong Polytechnic University; authors remain responsible for checking the current submission requirements.
+An unofficial thesis template based on the PolyU [Research Postgraduate Student Handbook (2026/27)](https://www.polyu.edu.hk/gs/rpghandbook/ref-regulations-format-thesis/). It includes the required front matter and examples of common academic content. This community project is not affiliated with or endorsed by The Hong Kong Polytechnic University; authors remain responsible for checking the current submission requirements.
+
+`metadata.tex` is pre-filled for Zhiyuan Ma (Department of Computing, PhD). The thesis title, initial submission month and year, and award year remain placeholders.
 
 ## Preview
 

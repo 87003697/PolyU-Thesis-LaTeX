@@ -1,7 +1,7 @@
 %% PolyU Thesis LaTeX class
-%% Based on the PolyU Research Postgraduate thesis format regulations for 2025/26.
+%% Based on the PolyU Research Postgraduate thesis format regulations for 2026/27.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesClass{polyu-thesis}[2026/08/10 v2.2 PolyU Thesis LaTeX class]
+\ProvidesClass{polyu-thesis}[2026/12/18 v2.3 PolyU Thesis LaTeX class]
 
 \newif\ifpolyu@double
 \newif\ifpolyu@redaccent
@@ -17,10 +17,17 @@
 \LoadClass[12pt,a4paper,oneside,openany]{report}
 
 % PolyU requires A4 but does not specify margins; use 25 mm on all sides.
+% If the department asks for a wider binding margin, comment out the next
+% line and use left=40mm instead:
+% \RequirePackage[a4paper,left=40mm,right=25mm,top=25mm,bottom=25mm]{geometry}
 \RequirePackage[a4paper,margin=25mm]{geometry}
 \RequirePackage[T1]{fontenc}
 \RequirePackage[utf8]{inputenc}
 \RequirePackage[english]{babel}
+% Babel resets \contentsname at \begin{document}; keep the handbook heading.
+\addto\captionsenglish{%
+  \renewcommand{\contentsname}{Table of Contents}%
+}
 % Load theorem support before newtxmath so both agree on the proof-end symbol.
 \RequirePackage{amsthm}
 \RequirePackage{xpatch}
@@ -269,27 +276,58 @@
     {\@chapapp\space\thechapter\space#1}}
   {}
   {\ClassWarning{polyu-thesis}{Unable to format chapter bookmarks}}
-\newcommand{\polyu@uniformlist}[2]{%
+% #3 runs immediately after \chapter*, while \@currentHref still names that
+% heading. The table of contents is bookmarked directly because it is not an
+% entry in itself. Every other front-matter list is added with
+% \addcontentsline, so the printed contents and the PDF outline share one
+% anchor. Do not also call \bookmark for those lists: that duplicates them.
+\newcommand{\polyu@uniformlist}[3]{%
   \begingroup
     \polyu@applylinespacing
     \chapter*{#1}%
-    \bookmark[dest=\@currentHref,level=0]{#1}%
+    #3%
     \@mkboth{\MakeUppercase{#1}}{\MakeUppercase{#1}}%
     \@starttoc{#2}%
   \endgroup
 }
-\renewcommand{\tableofcontents}{\polyu@uniformlist{\contentsname}{toc}}
-\renewcommand{\listoffigures}{\polyu@uniformlist{\listfigurename}{lof}}
-\renewcommand{\listoftables}{\polyu@uniformlist{\listtablename}{lot}}
+\renewcommand{\tableofcontents}{%
+  \polyu@uniformlist{\contentsname}{toc}{%
+    \bookmark[dest=\@currentHref,level=0]{\contentsname}%
+  }%
+}
+\newcommand{\polyu@listedlist}[2]{%
+  \polyu@uniformlist{#1}{#2}{%
+    \addcontentsline{toc}{chapter}{#1}%
+  }%
+}
+\renewcommand{\listoffigures}{\polyu@listedlist{\listfigurename}{lof}}
+\renewcommand{\listoftables}{\polyu@listedlist{\listtablename}{lot}}
 \newcommand{\l@algorithm}{\@dottedtocline{1}{1.5em}{2.3em}}
-\renewcommand{\listofalgorithms}{\polyu@uniformlist{\listalgorithmname}{loa}}
-\renewcommand{\lstlistoflistings}{\polyu@uniformlist{\lstlistlistingname}{lol}}
+\renewcommand{\listofalgorithms}{\polyu@listedlist{\listalgorithmname}{loa}}
+\renewcommand{\lstlistoflistings}{\polyu@listedlist{\lstlistlistingname}{lol}}
 
 \newcommand{\thesisfrontchapter}[1]{%
   \clearpage
   \chapter*{#1}%
   \@mkboth{\MakeUppercase{#1}}{\MakeUppercase{#1}}%
   \addcontentsline{toc}{chapter}{#1}%
+}
+
+% Stacked signature block from the 2026/27 RPg handbook: the signature line
+% labelled (Signed), then the student-name line labelled (Name of student).
+% \studentsignature is only the material above the first line.
+\newcommand{\studentsignatureblock}{%
+  \par\noindent
+  \begin{minipage}{0.42\textwidth}
+    \centering
+    \studentsignature\par
+    \vspace{1mm}\hrule
+    \vspace{1mm}(Signed)\par
+    \vspace{12mm}
+    \studentname\par
+    \vspace{1mm}\hrule
+    \vspace{1mm}(Name of student)\par
+  \end{minipage}\par
 }
 
 \newcommand{\thesisfrontmatter}{%
