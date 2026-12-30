@@ -22,17 +22,19 @@ First, a pretrained text-to-image diffusion model can supervise a text-to-3D gen
 In optimization-based text-to-3D methods~\cite{poole2022dreamfusion,wang2023prolificdreamer}, the image model guides the optimization of a single object through its rendered views, a process known as score distillation.
 Since each new prompt requires a separate optimization, generating a large collection of objects is time-consuming.
 Learning-based methods~\cite{lorraine2023att3d,qian2024atom,xie2024latte3d} extend score distillation to train a shared generator across many prompts, allowing it to synthesize new objects in a single forward pass.
-However, the same guidance that works well for individual objects can produce excessively large gradients and destabilize the training of a deep text-to-3D generator~\cite{lorraine2023att3d,ma2024scaledreamer}.
+However, the same guidance that works well for individual objects can destabilize the training of a deep text-to-3D generator~\cite{lorraine2023att3d,ma2024scaledreamer}.
 
-Second, when the text-to-image model serves only as a teacher, the 3D generator still has to learn from scratch.
-One way to reduce this training cost is to initialize the generator with the pretrained weights of the image model~\cite{liu2024pi3d,mercier2024hexagen3d}.
-Conventional approaches train the adapted model to denoise latent codes obtained from 3D assets, making training dependent on the very data that are scarce.
-This raises the question of how to adapt a pretrained image model for 3D generation without ground-truth 3D latents.
+Second, rather than using the text-to-image model only as an external teacher, one can adapt the model itself to output 3D representations directly.
+This direction aims to transfer its pretrained visual knowledge into 3D and enable text-to-3D generation within seconds.
+However, existing adaptations~\cite{liu2024pi3d,mercier2024hexagen3d} still train the model to denoise latent codes extracted from 3D assets, leaving it constrained by scarce 3D data.
+Moreover, standard diffusion sampling requires many denoising steps, which adds substantial latency and prevents second-level inference.
+Adapting a pretrained text-to-image model into a few-step 3D generator without ground-truth 3D latents therefore remains an open challenge.
 
-Third, generators trained through image supervision alone still struggle to capture intricate geometry.
-Native image-to-3D generators pretrained on large 3D collections~\cite{xiang2025structured,zhao2025hunyuan3d,lai2025hunyuan3d2_5} recover more detailed shapes, but their renderings often lack the fine textures and shading of imaginative or stylized references.
-A pretrained image editor can enhance these details, but it may also change the viewpoint or pose of the rendered object.
-The challenge is to use these edits to improve the visual fidelity of the 3D generator while preserving the geometry it already captures.
+Third, although native image-to-3D generators pretrained on large 3D collections~\cite{xiang2025structured,zhao2025hunyuan3d,lai2025hunyuan3d2_5} recover finer geometry than 2D-supervised models, their renderings often lack realistic textures and shading on imaginative or stylized references.
+Because 3D assets with rich appearances remain scarce, a promising remedy is to post-train these pretrained generators for visual fidelity alignment with 2D image editing priors~\cite{wu2025qwen}.
+Such editors can enhance rendered views without paired 3D ground truth, yet integrating them into 3D post-training poses two coupled difficulties.
+Existing image editors often alter the viewpoint or pose while adding detail, and improvements in 2D views are difficult to propagate back into the 3D generator.
+How to obtain structure-preserving edits and transfer these visual gains into the pretrained generator therefore remains challenging.
 
 Fourth, extending mesh-to-code reconstruction from clean industrial solids in computer-aided design (CAD) to general 3D meshes remains challenging.
 Coding agents can author modular scripts across open categories, but rendered views alone provide limited information about precise dimensions and part placements~\cite{mallis2025cadassistant,ye2026code4scene}.
@@ -304,45 +306,49 @@ Even a visually faithful surface reveals little about how its parts were constru
 
 \medskip
 \noindent\textbf{\Cref{chap:scaledreamer}. Scalable 3D-data-free score distillation.}\par\nobreak
-In ScaleDreamer~\cite{ma2024scaledreamer}, we study how to estimate the score of the rendered-image distribution without repeatedly adapting a diffusion model during text-to-3D generator training.
-VSD fits its auxiliary model by reducing the noise prediction error on these images.
-We observe that the frozen image model also predicts noise more accurately at earlier stages of the reverse diffusion process.
-This suggests that shifting the evaluation timestep can approximate the reduction in prediction error obtained through fine-tuning.
-Asynchronous Score Distillation (ASD) therefore evaluates the same frozen model twice, keeping the original timestep for the text-conditioned image prior and sampling an earlier one for the rendered-image distribution.
-Across different generator architectures and single- or multi-view teachers, ASD supports stable training and maintains strong prompt consistency even on large text corpora.
+The first study trains a text-to-3D generator across many prompts, using pretrained image diffusion models rather than 3D assets for supervision~\cite{ma2024scaledreamer}.
+Existing score distillation objectives do not transfer easily to this setting.
+SDS can destabilize the training of deep generators, while VSD fine-tunes a diffusion model on the rendered images and can lose its comprehension of diverse prompts.
+The purpose of this fine-tuning is to reduce the noise prediction error on the rendered images.
+We observe that a frozen diffusion model already predicts noise more accurately at earlier stages of the reverse diffusion process.
+Based on this observation, we propose Asynchronous Score Distillation (ASD), which replaces the fine-tuned model with the frozen one evaluated at a randomly sampled earlier timestep.
+The resulting framework, ScaleDreamer, trains stably across different generator architectures and maintains strong prompt consistency on large text corpora.
 
 \medskip
 \noindent\textbf{\Cref{chap:prd}. Parameter-efficient 2D-to-3D backbone adaptation.}\par\nobreak
-ScaleDreamer trains a generator from scratch, raising the question of whether the image model's pretrained weights could also initialize the 3D generator.
-Conventional latent diffusion training requires a clean 3D latent to perturb and recover, which is unavailable without 3D training assets.
-The key observation is that each intermediate prediction of the clean latent can be decoded into a 3D object and evaluated through its rendered views.
-Progressive Rendering Distillation (PRD)~\cite{ma2025progressive} therefore starts from Gaussian noise and uses ASD to supervise appearance, multi-view consistency, and geometry at each denoising step.
-We limit training to a short denoising sequence and detach gradients between steps to reduce memory consumption.
-With Parameter-Efficient Triplane Adaptation (PETA), we retain the pretrained weights of Stable Diffusion and adapt its self-attention to the distinct features of geometry and texture planes.
-TriplaneTurbo thus generates textured meshes from text prompts in a few steps.
+ScaleDreamer uses the image model only as a teacher, so its generator must learn from scratch, which is costly and limits the quality of the generated objects.
+We next study how to adapt the image model itself into a 3D generator.
+Conventional latent diffusion training requires clean 3D latents as targets, which are unavailable without 3D assets.
+Progressive Rendering Distillation (PRD)~\cite{ma2025progressive} removes this requirement by starting from Gaussian noise and decoding the prediction at each denoising step into a 3D object.
+The rendered views of this object are then supervised by image and multi-view diffusion models through ASD.
+Training over a short denoising sequence enables few-step inference, while detaching gradients between steps reduces memory consumption.
+Since fine-tuning all parameters risks forgetting concepts learned from images, Parameter-Efficient Triplane Adaptation (PETA) freezes the pretrained weights and trains lightweight adapters for the geometry and texture planes.
+The resulting generator, TriplaneTurbo, produces textured meshes in a few steps and can be trained on larger text corpora without additional 3D data.
 
 \medskip
 \noindent\textbf{\Cref{chap:oreo}. Online visual fidelity alignment for native image-to-3D generators.}\par\nobreak
-Although TriplaneTurbo generates textured meshes efficiently without direct 3D supervision, it still struggles to capture fine geometric details.
-Native image-to-3D generators pretrained on curated 3D collections recover more detailed geometry but still exhibit muted shading and blurred local textures on imaginative or stylized references.
-As the generator changes during post-training, a fixed collection of enhanced views may no longer reflect the errors it makes.
-We therefore propose On-the-fly Rendering-Editing Optimization (OREO)~\cite{ma2026oreo}, which constructs supervision from the current generator's own outputs without paired 3D ground truth.
-At each iteration, Reinforced Editing enhances a newly rendered view while preserving its viewpoint and spatial layout.
-Contrastive Distillation uses the student's predicted clean latent as an anchor and applies the supervision directly in latent space.
-The frozen pretrained generator denoises the same perturbed anchor twice, first conditioned on the edited view and then on the original rendering.
-The loss pulls the anchor toward the first prediction and away from the second while regularizing the velocity field.
-On Trellis, OREO improves visual fidelity on imaginative references while maintaining comparable similarity between rendered views and reference images on common scanned objects.
+Although TriplaneTurbo generates textured meshes efficiently, it still struggles to capture fine geometric details.
+Native image-to-3D generators pretrained on 3D collections recover more detailed geometry, but their textures and shading remain less realistic on imaginative or stylized references.
+A pretrained image editor can add the missing details to rendered views and thus provide supervision without 3D ground truth.
+For this supervision to be effective, the edits must preserve the structure of the object, and the improvements must be transferred back to the 3D generator.
+We propose On-the-fly Rendering-Editing Optimization (OREO)~\cite{ma2026oreo}, which renders and edits the outputs of the current generator so that the supervision keeps pace with training.
+To meet the first requirement, Reinforced Editing enhances the appearance of each view while preserving its viewpoint and spatial layout.
+For the second, a pixel-space loss provides only weak gradients after passing through the renderer and decoder.
+Contrastive Distillation instead uses the frozen pretrained generator to turn the edited and original views into positive and negative targets in latent space.
+On Trellis, OREO improves visual fidelity on imaginative references while maintaining comparable similarity to the reference images on common scanned objects.
 
 \medskip
 \noindent\textbf{\Cref{chap:diffrevmesh}. Proceduralizing general meshes with differentiable literals.}\par\nobreak
-The methods in \Cref{chap:scaledreamer,chap:prd,chap:oreo} improve synthesis speed and visual realism but do not expose the construction rules or parameters needed to edit individual parts.
-We propose \revmesh, a bilevel framework for recovering editable programs from meshes by separating structural synthesis from continuous parameter calibration.
-Differentiable Literal Calibration exploits the fact that Boolean clipping subdivides primitive faces without bending them.
-Each surviving facet remains on its parent plane, so its normal motion can be traced back to the numeric literals defining the primitive.
-We use these derivatives to minimize unsigned surface distance to the raw target mesh without changing the program structure or requiring watertight repair.
-In the outer loop, Interleaved Structural Evolution locates missing geometry in regions of the target mesh named by the agent.
-The compiler traces excess geometry to the code modules that produced it.
-The coding agent revises the affected modules, and the inner loop calibrates each candidate before comparison to reduce the influence of inaccurate initial dimensions.
+The preceding studies improve the efficiency and visual fidelity of 3D generation, but the resulting assets do not expose the parts and parameters needed for structural editing.
+Coding agents can describe an object as a program with named parts, yet they must guess its dimensions without precise geometric feedback.
+As a result, an agent may mistake a slightly misplaced part for an error in the program structure.
+We propose \revmesh, a bilevel framework in which gradients calibrate the numbers in a program while the agent focuses on its structure.
+In the inner loop, Differentiable Literal Calibration builds on the fact that Boolean operations cut primitive faces without bending them.
+Surface errors can therefore be traced back to the numeric literals in the source code, even when the target mesh is not watertight.
+In the outer loop, Interleaved Structural Evolution uses the remaining errors to guide structural edits.
+Missing geometry is located through named regions of the target mesh, while excess geometry is traced to the code modules that produced it.
+Each candidate is calibrated before comparison, so that a promising structure is less likely to be rejected for its inaccurate initial dimensions.
+Across industrial CAD parts and general meshes, \revmesh recovers compact, editable programs with higher geometric fidelity than learned decoders and existing coding agents.
 
 \medskip
 Finally, \Cref{chap:conclusion} summarizes the main contributions of this thesis, analyzes the methodological progression and practical trade-offs across the four frameworks, and outlines future research directions toward unified generative and procedural 3D content creation.

@@ -1,8 +1,8 @@
 \chapter{Conclusion and Future Work}
 \label{chap:conclusion}
 
-\section{Summary of the Thesis}
-\label{ch6:sec:summary}
+\section{Conclusion}
+\label{ch6:sec:conclusion}
 
 Generating three-dimensional assets that are simultaneously efficient to produce, high in visual fidelity, and editable in structure remains a central goal of visual computing.
 Two structural obstacles separate current automated pipelines from practical authoring tools.
@@ -18,8 +18,8 @@ Even with stable supervision, however, training compact 3D networks from random 
 
 \Cref{chap:prd} therefore moved beyond training from scratch and investigated how to adapt a frozen text-to-image diffusion backbone directly into a few-step text-to-mesh generator without 3D training data.
 Building on the optimization stability of ASD, Progressive Rendering Distillation (PRD) unrolls a four-step denoising schedule from Gaussian noise and decodes each intermediate latent into geometry and texture Triplanes.
-Multi-view renderings at every step receive complementary supervision from Stable Diffusion, MVDream, and RichDreamer under coupled volumetric rendering and mesh rasterization, while Parameter-Efficient Triplane Adaptation (PETA) restricts trainable U-Net updates to $2.5\%$ plane-specific self-attention LoRAs.
-The resulting TriplaneTurbo framework generates pose-consistent textured meshes in $1.23$\,s and scales smoothly across $1.6$ million creative prompts.
+Multi-view renderings at every step receive complementary supervision from Stable Diffusion, MVDream, and RichDreamer under coupled volumetric rendering and mesh rasterization, while Parameter-Efficient Triplane Adaptation (PETA) restricts trainable U-Net updates to lightweight plane-specific self-attention LoRAs.
+The resulting TriplaneTurbo framework generates pose-consistent textured meshes in $1.23$\,s and scales smoothly to million-scale creative prompts.
 Because both \Cref{chap:scaledreamer} and \Cref{chap:prd} remain non-native, 3D-data-free generators, their geometric detail still faces a lower representational ceiling than native 3D models pretrained on curated 3D collections.
 
 \Cref{chap:oreo} shifted to mainstream native image-to-3D generators, whose surface shading and local texture realism still lag modern 2D priors on imaginative or stylized references.
@@ -28,42 +28,24 @@ Off-the-shelf 2D editors easily drift in camera pose or silhouette.
 Meanwhile, pixel-space rendering regression suffers gradient attenuation, and single-step score distillation introduces destructive variance.
 To resolve both issues, On-the-fly Rendering-Editing Optimization (OREO) introduces Reinforced Editing for inversion-free, pose-locked pseudo ground-truth synthesis.
 It pairs this 2D feedback with Contrastive Distillation, lifting edited and unedited views into positive and negative anchors inside the frozen 3D latent space.
-On the $2{,}396$-image Conceptual Design Dataset, OREO raises CLIP similarity from $0.7613$ to $0.7834$ and DINO similarity from $0.7916$ to $0.8065$.
-It also wins $38\%$ blinded human preference against $29\%$ for Pretrained Trellis and $33\%$ for Photo3D, while preserving standard benchmark performance on GSO.
+On held-out conceptual designs, OREO improves reference similarity over the pretrained generator and receives the highest share of preference in a blinded human study.
+These gains come without eroding performance on standard scanned objects.
 
 \Cref{chap:diffrevmesh} confronted the remaining challenge of limited editability, since every neural framework above still outputs an unstructured triangle mesh without modular hierarchy or tunable dimensions.
 Shifting to coding agents, \revmesh decouples continuous geometric calibration from discrete structural synthesis inside a bilevel loop.
 In the inner loop, Differentiable Literal Calibration propagates analytic unsigned surface-distance gradients across Boolean clipping directly to source-code numeric literals in a single sparse pass.
-This formulation calibrates raw non-watertight meshes without watertight repair and achieves a $490\times$ speedup over central finite differences at $K=428$ literals.
+This formulation calibrates against raw non-watertight meshes without watertight repair, and its per-step cost does not grow with the number of literals.
 In the outer loop, Interleaved Structural Evolution combines agent-painted target part regions with compiler-level part provenance to isolate true structural residuals and guide modular code revisions.
-Across ABC-Hard and open-category Scenario-3D, \revmesh reaches $0.854$ and $0.688$ Surface IoU ($0.089$\,mm and $0.305$\,mm Chamfer Distance).
-These results substantially outperform both learned decoders and existing coding agents while recovering compact, modular, editable programs.
+Across industrial CAD solids and open-category general meshes, \revmesh substantially outperforms both learned decoders and existing coding agents while recovering compact, modular, editable programs.
 
-\section{Cross-Chapter Insights and Limitations}
-\label{ch6:sec:insights_limitations}
+Taken together, the four studies suggest that pretrained foundation models help 3D creation most when each handles the part of the problem it already understands well.
+Image diffusion models capture appearance and semantics, so \Cref{chap:scaledreamer,chap:prd,chap:oreo} use them to supervise, initialize, and post-train 3D generators.
+Coding agents reason well about structure but poorly about exact dimensions, so \Cref{chap:diffrevmesh} leaves numeric fitting to surface gradients.
+The two directions remain complementary.
+The generators produce assets in seconds without editable structure, whereas \revmesh recovers that structure at a much longer runtime.
 
-\subsection{Cross-Chapter Design Principles and Trade-offs}
-\label{ch6:subsec:principles}
-
-Viewed across all four studies, two recurring design principles explain when pretrained foundation models transfer reliably into 3D creation.
-The first principle is preserving the pretrained prior while isolating a narrow adaptation boundary.
-This discipline recurs across all four studies: ASD keeps the 2D diffusion teacher frozen (\Cref{chap:scaledreamer}), and PETA freezes the 2D U-Net beneath $2.5\%$ plane-specific LoRA parameters (\Cref{chap:prd}).
-Likewise, OREO keeps the pretrained native 3D generator frozen as a latent anchor (\Cref{chap:oreo}), and \revmesh restricts inner-loop optimization to literal-only code edits (\Cref{chap:diffrevmesh}).
-Each boundary prevents catastrophic forgetting and optimization drift when pretrained models encounter noisy or sparse 3D supervision.
-
-The second principle is decoupling conflicting optimization roles across clean interfaces rather than forcing a single objective to resolve both at once.
-ASD separates prior fidelity from student score matching through a stochastic timestep offset, whereas PRD decouples multi-step latent denoising from dual-representation rendering supervision by detaching inter-step gradients.
-In \Cref{chap:oreo}, OREO separates pose-locked 2D visual synthesis from 3D latent velocity alignment so that rendering backpropagation never attenuates texture gradients.
-In \Cref{chap:diffrevmesh}, delegating continuous dimension fitting to analytic 3D surface gradients frees the coding agent from guessing floating-point numbers through discrete tokens, exposing genuine topological errors cleanly.
-
-These four frameworks also delineate clear practical trade-offs across data dependence, latency, visual fidelity, and editability.
-When paired 3D data are absent and fast open-vocabulary prototyping is the priority, 3D-data-free distillation and 2D backbone adaptation (\Cref{chap:scaledreamer,chap:prd}) deliver second-level synthesis across millions of prompts.
-Their Triplane and volumetric representations, however, still cap fine geometric sharpness.
-When a strong native image-to-3D backbone is already available, online 2D-guided post-training (\Cref{chap:oreo}) elevates local visual realism on stylized or imaginative references at the cost of extra post-training compute rather than inference latency.
-Finally, when downstream workflows demand sub-millimeter alignment and direct parametric editing, agentic proceduralization (\Cref{chap:diffrevmesh}) lifts raw neural or scanned meshes into reusable programs, trading interactive generation speed for explicit structural control.
-
-\subsection{Limitations}
-\label{ch6:subsec:limitations}
+\section{Limitations}
+\label{ch6:sec:limitations}
 
 Despite these advances, several concrete boundaries remain across the proposed frameworks.
 First, every method inherits structural biases and capacity limits from its underlying representation and pretrained priors.
@@ -73,20 +55,21 @@ In \Cref{chap:oreo}, relying on an external 2D image editor introduces occasiona
 Single-reference conditioning also leaves occluded or thin regions under-constrained.
 
 Second, our neural generation and alignment studies share common assumptions about shading, architecture, and scene scope.
-Across \Cref{chap:scaledreamer,chap:prd,chap:oreo}, generated assets primarily model baked view-dependent radiance rather than disentangled physically based rendering (PBR) materials or physical stability.
+Across \Cref{chap:scaledreamer,chap:prd,chap:oreo}, generated assets primarily model baked radiance rather than disentangled physically based rendering (PBR) materials or physical stability.
 Moreover, OREO relies on a coupled geometry-and-appearance latent space such as Trellis, so two-stage pipelines that bake surface textures onto fixed meshes require a dedicated texture-space formulation.
-Asynchronous multi-step editing also still accounts for roughly $45\%$ of per-iteration wall-clock wait time during post-training.
+Even with asynchronous execution, multi-step editing also remains a considerable share of post-training time.
 At the scene level, all four chapters concentrate on isolated single objects rather than multi-object layouts with physical contact and shared illumination.
+None of the four frameworks models joints, mass, or friction, so their outputs cannot yet serve directly as interactive assets in physical simulation.
 
 Third, lifting unstructured meshes into executable programs introduces distinct expressivity, latency, and code-selection trade-offs in \Cref{chap:diffrevmesh}.
 Constructive geometric primitives represent mechanical assemblies and articulated structures cleanly, yet capturing intricate organic surfaces such as facial expressions, hair, and flowing cloth folds concisely remains difficult.
-Iterative agentic exploration and calibration also require $21.6$\,min on average for industrial CAD models and $39.4$\,min for open-category Scenario-3D assets, far slower than second-level neural synthesis.
+Iterative agentic exploration and calibration also require tens of minutes per object, far slower than second-level neural synthesis.
 In addition, ranking candidate programs purely by geometric surface overlap can occasionally favor verbose scripts over shorter, cleaner abstractions that are easier for engineers to maintain.
 
 \section{Future Work}
 \label{ch6:sec:future}
 
-The limitations identified above point directly to four research directions that build on the foundations of this thesis.
+Building on the foundations of this thesis, the limitations above motivate three research directions.
 
 \subsection{Unifying Neural 3D Generation and Procedural Modeling}
 \label{ch6:subsec:future_unified}
@@ -97,22 +80,20 @@ Fine organic variation such as cloth folds, hair, and facial expression could th
 In parallel, calibrated mesh--program pairs harvested automatically by \revmesh provide high-precision supervision for training faster native 3D coding models.
 Distilling iterative agentic reasoning into amortized program predictors, while retaining analytic literal calibration as a lightweight test-time refinement step, could compress procedural synthesis from tens of minutes toward interactive latencies.
 
-\subsection{Faster and Multi-View-Consistent Fidelity Alignment}
-\label{ch6:subsec:future_alignment}
+\subsection{Simulation-Ready 3D Assets for Embodied AI}
+\label{ch6:subsec:future_simulation}
 
-Addressing the empirical bottlenecks of OREO in \Cref{chap:oreo} motivates two complementary upgrades to 2D-guided 3D post-training.
-On the 2D feedback side, replacing multi-step single-view editing with few-step, structure-preserving editors and native multi-view editing priors can simultaneously cut asynchronous post-training overhead and curb frontal-pose bias on oblique faces and occluded regions.
-On the 3D optimization side, latent contrastive distillation should be extended to decoupled geometry and texture pipelines.
-This extension would allow fidelity alignment to update UV maps, neural surface fields, or relightable appearance decoders directly without altering verified base geometry.
-Exploring self-correcting reference conditioning that balances canonical identity against multi-view shading consistency will further reduce material and color drift on unusual surfaces.
+Embodied agents are often trained and tested in simulation, which calls for 3D assets that are not only diverse and realistic but also physically interactive.
+The generators in \Cref{chap:scaledreamer,chap:prd,chap:oreo} can supply diversity and realism, yet their outputs remain static surfaces.
+The programs recovered by \revmesh (\Cref{chap:diffrevmesh}) offer a natural starting point for interaction, because their named parts and explicit dimensions indicate where joints and contact surfaces could be attached.
+Differentiable literals could be extended from shape dimensions to joint axes and motion limits, while the coding agent proposes physical attributes such as mass and friction.
+Running each candidate program in a physics simulator would then reveal whether an object stands stably or a drawer opens without collision, giving the agent feedback beyond surface residuals.
+Because the recovered parameters are editable, a single object could also be varied in size and proportion to broaden the training environments of a robot policy.
 
-\subsection{Compositional and Physically Ready 3D Representations}
-\label{ch6:subsec:future_compositional}
-
-Scaling beyond single-object, baked-radiance assets requires advances in both 3D representation capacity and supervision priors.
-For 3D-data-free adaptation (\Cref{chap:prd}), replacing fixed-resolution Triplanes with higher-capacity sparse-voxel or token-based 3D architectures and incorporating layout-aware multi-view teachers can improve fine anatomical detail while enforcing accurate object counts and spatial relations.
-Across neural and procedural pipelines alike, integrating inverse rendering into distillation and alignment objectives will enable explicit decomposition into albedo, roughness, metallicness, and normal maps for relightable production rendering.
-Coupling these material representations with physical constraints such as support stability, collision avoidance, and articulated joint bounds will move both generated meshes and procedural scripts from isolated objects toward simulation-ready compositional scenes.
+Moving from single objects to complete environments further requires progress in appearance and composition.
+Integrating inverse rendering into distillation and alignment could separate surface materials from lighting, so that assets respond consistently under new illumination.
+For 3D-data-free generation (\Cref{chap:prd}), representations with higher capacity than Triplanes could recover finer detail, and layout-aware multi-view teachers could enforce object counts and spatial relations.
+Together, these steps would help turn isolated assets into interactive scenes for embodied learning.
 
 \subsection{Code-Quality Gating and Holistic 3D Evaluation}
 \label{ch6:subsec:future_eval}
