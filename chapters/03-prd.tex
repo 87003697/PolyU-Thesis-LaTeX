@@ -1,0 +1,398 @@
+\chapter{Progressive Rendering Distillation for Instant Text-to-Mesh Generation}
+\label{chap:prd}
+
+In Chapter~\ref{chap:scaledreamer}, Asynchronous Score Distillation (ASD) showed that feed-forward text-to-3D generators can be trained stably across $100{,}000$ text prompts without paired 3D ground truth.
+However, training native 3D networks from random initialization remains computationally expensive and capacity-limited, restricting both surface sharpness and direct high-resolution mesh synthesis.
+A natural alternative is to adapt mature pretrained text-to-image diffusion models, such as Stable Diffusion (SD), directly into native 3D generators so that they inherit rich semantic and compositional priors from billion-scale image--text pretraining.
+Conventional diffusion adaptation, however, requires paired 3D ground-truth latents to supervise the denoising loss, reintroducing 3D data scarcity, pose noise, and limited creative concept coverage.
+In this chapter, we resolve this limitation by proposing Progressive Rendering Distillation (PRD), a 3D-data-free adaptation scheme that converts Stable Diffusion into a few-step native text-to-mesh generator.
+Rather than diffusing ground-truth 3D latents, PRD progressively denoises random Gaussian noise over a short $K$-step schedule, decodes each intermediate clean latent into geometry and texture Triplanes, and distills supervision from complementary multi-view teachers (Stable Diffusion, MVDream, and RichDreamer) via ASD under dual volumetric and mesh rendering.
+To preserve SD's pretrained knowledge while controlling memory usage, we further propose Parameter-Efficient Triplane Adaptation (PETA), which adds only $2.5\%$ trainable parameters via plane-specific LoRA projections in self-attention layers.
+The resulting generator, TriplaneTurbo, synthesizes textured 3D meshes in $1.23$ seconds, outperforms prior fast text-to-mesh models in quality and latency, and scales smoothly to $1.6$ million creative text prompts.
+
+\section{Introduction}
+\label{ch3:sec:intro}
+
+Synthesizing high-fidelity textured 3D meshes from open-ended text prompts within seconds is an important goal for interactive 3D content creation.
+Optimization-based score distillation pipelines~\cite{poole2022dreamfusion,lin2023magic3d,wang2023prolificdreamer,shi2023mvdream,qiu2023richdreamer} achieve strong text alignment but require tens of minutes to hours per mesh.
+Conversely, supervised feed-forward 3D generators~\cite{jun2023shap,lan2024ln3diff,he2024gvgen,hong20243dtopia,tang2024lgm,liu2024direct} reduce inference time to seconds, yet remain bottlenecked by existing 3D datasets~\cite{deitke2023objaversexl,downs2022google,wu2023omniobject3d}.
+Compared with 2D image--text corpora, public 3D repositories are orders of magnitude smaller and suffer from muted synthetic textures, inconsistent object orientations, and sparse coverage of imaginative concepts (\eg, ``\textit{a robot tiger}'' or ``\textit{a tray of sushi containing pugs}'').
+
+To combine strong semantic priors with fast feed-forward 3D generation, two complementary directions have been explored.
+First, data-free prompt-amortized distillation methods, including ATT3D~\cite{lorraine2023att3d}, LATTE3D~\cite{xie2024latte3d}, and our ScaleDreamer in Chapter~\ref{chap:scaledreamer}~\cite{ma2024scaledreamer}, eliminate 3D ground truth by training native 3D networks with score distillation.
+Training a 3D backbone from scratch, however, discards the visual knowledge already stored in pretrained 2D diffusion weights and struggles to reach crisp mesh quality without heavy training cost.
+Second, recent 2D-to-3D adaptation frameworks such as PI3D~\cite{liu2024pi3d}, HexaGen3D~\cite{mercier2024hexagen3d}, and Dual3D~\cite{li2024dual3d} repurpose Stable Diffusion~\cite{rombach2022high} to output multi-plane 3D representations such as Triplanes~\cite{chan2022efficient}.
+Although reusing SD's pretrained U-Net eases training and improves text alignment, standard diffusion fine-tuning still needs ground-truth 3D representations $\theta$ and encoded latents $\boldsymbol{z}_0$ to construct noisy training targets $\boldsymbol{z}_t$ (\cref{ch3:fig:prd_scheme}a), re-anchoring performance to scarce and orientation-noisy 3D datasets.
+Full-parameter fine-tuning of SD also risks catastrophic forgetting of rare creative concepts and incurs heavy GPU memory overhead alongside multi-view rendering.
+
+In this chapter, we bridge these two lines of work by asking: \emph{how can we adapt a pretrained 2D latent diffusion model into an instant native 3D mesh generator completely without 3D ground-truth data?}
+Our key observation is that pretrained Stable Diffusion already defines a well-conditioned Markov denoising chain from Gaussian noise $\boldsymbol{z}_T \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$ to clean latents $\boldsymbol{z}_0$.
+Instead of supervising noisy targets derived from ground-truth 3D latents, we propose \textbf{Progressive Rendering Distillation (PRD)} (\cref{ch3:fig:prd_scheme}b).
+In each training iteration, PRD starts from pure Gaussian noise and runs the adapted SD U-Net over a small, decreasing schedule of $K$ timesteps ($K=4$ by default).
+At every step, the predicted clean latent $\hat{\boldsymbol{z}}_0$ is decoded into a 3D Triplane $\hat{\theta}$, rendered from multiple viewpoints through dual volumetric and mesh rendering, and supervised by three complementary teachers, namely Stable Diffusion (SD), MVDream (MV)~\cite{shi2023mvdream}, and RichDreamer (RD)~\cite{qiu2023richdreamer}, using the ASD objective from Chapter~\ref{chap:scaledreamer}.
+Detaching gradients across consecutive PRD steps keeps memory usage low and avoids exploding gradients, while naturally distilling the adapted backbone into a four-step generator.
+
+To adapt SD without full-parameter retraining, we further design \textbf{Parameter-Efficient Triplane Adaptation (PETA)}.
+PETA freezes the entire pretrained SD backbone and inserts lightweight LoRA~\cite{hu2021lora} modules totaling only $2.5\%$ additional trainable parameters ($22.6$M).
+Because the six output planes (three geometry Triplanes and three texture Triplanes) follow distinct spatial and semantic distributions, PETA pairs shared LoRA layers in Res-Blocks and cross-attention with plane-specific LoRA projections in cross-plane self-attention blocks.
+Equipped with PRD and PETA, our adapted model, \textbf{TriplaneTurbo}, synthesizes complete, pose-consistent textured meshes in $1.23$ seconds (\cref{ch3:fig:showcase}) and scales smoothly from 360K captions to $1.6$ million creative prompts.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch3_prd/Showcase_v4.drawio.png}
+  \caption[High-fidelity textured 3D meshes generated by TriplaneTurbo in 1.23 seconds.]{\textbf{High-fidelity textured 3D meshes generated by TriplaneTurbo in 1.23 seconds.} Adapted from Stable Diffusion via PRD and PETA, TriplaneTurbo synthesizes pose-consistent textured meshes without any 3D training ground truth.}
+  \label{ch3:fig:showcase}
+\end{figure}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.98\textwidth]{ch3_prd/Adaptation_Scheme_v2.drawio.png}
+  \caption[Comparison between conventional supervised SD adaptation and Progressive Rendering Distillation (PRD).]{\textbf{Comparison between conventional supervised SD adaptation and Progressive Rendering Distillation (PRD).} (a) Traditional supervised SD-to-3D adaptation requires ground-truth 3D assets $\theta$ and pre-encoded latents $\boldsymbol{z}_0$. (b) PRD progressively denoises random Gaussian noise over $K$ steps, decodes each step into a 3D representation $\hat{\theta}$, and distills multi-view diffusion teachers via score distillation without 3D data.}
+  \label{ch3:fig:prd_scheme}
+\end{figure}
+
+The main contributions of this chapter are summarized as follows:
+\begin{itemize}
+  \item We propose Progressive Rendering Distillation (PRD), a 3D-data-free training scheme that adapts Stable Diffusion into a few-step ($K=4$) native 3D mesh generator by distilling multi-view RGB, normal, and depth diffusion teachers through ASD.
+  \item We design Parameter-Efficient Triplane Adaptation (PETA), enabling native geometry and texture Triplane generation from a frozen SD backbone with only $2.5\%$ extra trainable parameters via plane-specific self-attention LoRAs.
+  \item Through extensive experiments and ablations, we show that TriplaneTurbo surpasses prior fast text-to-mesh generators in both visual fidelity and inference speed ($1.23$\,s), improves pose alignment, and gains further quality when scaling text-only corpora to $1.6$ million prompts.
+\end{itemize}
+
+\section{Related Work}
+\label{ch3:sec:related}
+
+\noindent\textbf{Data-Driven Native 3D Generation.}
+Supervised 3D generative models trained on 3D object repositories have achieved strong results on well-aligned categories such as human faces, bodies, and indoor layouts.
+For open-vocabulary text-to-3D generation, however, native 3D latent diffusion models such as Shap-E~\cite{jun2023shap}, 3DTopia~\cite{hong20243dtopia}, LN3Diff~\cite{lan2024ln3diff}, GVGEN~\cite{he2024gvgen}, CLAY~\cite{zhang2024clay}, and Direct3D~\cite{liu2024direct} remain constrained by 3D data scarcity.
+Public 3D collections~\cite{deitke2023objaversexl,wu2023omniobject3d,downs2022google} are far smaller than 2D image datasets, lack imaginative compositional concepts, and exhibit inconsistent canonical orientations that degrade pose reliability.
+
+\noindent\textbf{Multi-View Diffusion Priors and 3D-Data-Free Distillation.}
+To mitigate 3D data limitations, camera-conditioned multi-view diffusion models such as MVDream~\cite{shi2023mvdream} and RichDreamer~\cite{qiu2023richdreamer} extend SD with cross-view attention and geometric modalities (surface normals and depth), suppressing the Janus problem~\cite{armandpour2023re}.
+Sparse-view reconstruction pipelines like LGM~\cite{tang2024lgm} and InstantMesh~\cite{xu2024instantmesh} pair multi-view generation with feed-forward reconstruction, yet still require tens of seconds for multi-step sampling and mesh conversion.
+Data-free prompt-amortized methods such as ATT3D~\cite{lorraine2023att3d}, LATTE3D~\cite{xie2024latte3d}, and ScaleDreamer (Chapter~\ref{chap:scaledreamer})~\cite{ma2024scaledreamer} distill 2D or multi-view priors into native 3D networks without 3D data, but train their 3D generators from scratch at high compute cost and modest surface resolution.
+
+\noindent\textbf{Adapting Stable Diffusion into Native 3D Generators.}
+Recent works including PI3D~\cite{liu2024pi3d}, HexaGen3D~\cite{mercier2024hexagen3d}, and Dual3D~\cite{li2024dual3d} adapt SD's 2D latent space to synthesize factorized 2D planes (\eg, Triplanes~\cite{chan2022efficient}) that decode into 3D shapes.
+While inheriting SD's strong text-to-visual prior, these methods rely on standard latent-diffusion MSE supervision over pre-reconstructed 3D ground truths, inheriting 3D data scarcity and pose noise while requiring full-parameter fine-tuning.
+In contrast, our PRD and PETA adapt a frozen SD backbone into a four-step native mesh generator without any 3D training assets.
+
+\section{Method}
+\label{ch3:sec:method}
+
+\subsection{Preliminaries}
+\label{ch3:sec:prelim}
+
+\noindent\textbf{Latent Diffusion in Stable Diffusion.}
+Stable Diffusion~\cite{rombach2022high} operates inside the latent space of a variational autoencoder (VAE) with encoder $E_{\phi^{\mathrm{SD}}}$ and decoder $D_{\phi^{\mathrm{SD}}}$.
+Given a text prompt $y$ and a diffused latent $\boldsymbol{z}_t = \alpha_t \boldsymbol{z}_0 + \sigma_t \boldsymbol{\epsilon}$ at timestep $t \in \{1, \dots, T\}$, the U-Net $\boldsymbol{\epsilon}_{\phi^{\mathrm{SD}}}(\boldsymbol{z}_t; t, y)$ predicts the injected noise $\hat{\boldsymbol{\epsilon}}$, yielding a single-step clean latent estimate:
+\begin{equation}
+  \hat{\boldsymbol{z}}_0 = \boldsymbol{z}_{\phi^{\mathrm{SD}}}(\boldsymbol{z}_t; t, y) \triangleq \frac{\boldsymbol{z}_t - \sigma_t \boldsymbol{\epsilon}_{\phi^{\mathrm{SD}}}(\boldsymbol{z}_t; t, y)}{\alpha_t}.
+  \label{ch3:eq:sd_clean_est}
+\end{equation}
+Iterative sampling refines $\hat{\boldsymbol{z}}_0$ across decreasing timesteps before decoding the final image $\hat{\boldsymbol{x}} = D_{\phi^{\mathrm{SD}}}(\hat{\boldsymbol{z}}_0)$.
+
+\noindent\textbf{Score Distillation Supervision.}
+Given a differentiable 3D representation $\theta$ and renderer $\boldsymbol{x}_\pi = g(\theta, \pi)$, a pretrained 2D or multi-view diffusion teacher $\phi^{\mathrm{2D}}$ provides a text-conditioned rendering loss $\mathcal{L}_{\phi^{\mathrm{2D}}}(\boldsymbol{x}_\pi; \pi, y)$, backpropagating $\nabla_\theta \mathcal{L} = \nabla_{\boldsymbol{x}_\pi} \mathcal{L}_{\phi^{\mathrm{2D}}} \frac{\partial \boldsymbol{x}_\pi}{\partial \theta}$ into the 3D generator parameters $\phi^{\mathrm{3D}}$.
+
+\subsection{Progressive Rendering Distillation}
+\label{ch3:sec:prd}
+
+Conventional approaches for adapting SD into a native 3D generator (\cref{ch3:fig:prd_scheme}a) first construct a dataset of ground-truth 3D representations $\theta$ and latent codes $\boldsymbol{z}_0$, diffuse $\boldsymbol{z}_0$ to $\boldsymbol{z}_t$, and minimize the noise-prediction MSE~\cite{liu2024pi3d,wang2023rodin,zhang2024clay,wu2024direct3d}.
+This requirement directly prevents scaling beyond small, noisy 3D datasets.
+
+We instead view pretrained SD as a converged reverse Markov chain that maps Gaussian noise $\boldsymbol{z}_T \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$ into clean latents $\boldsymbol{z}_0$ via $\boldsymbol{z}_{\phi^{\mathrm{SD}}}$ and decodes them via $D_{\phi^{\mathrm{SD}}}$.
+Our goal is to smoothly transform this chain into a 3D generative chain $(\boldsymbol{z}_{\phi^{\mathrm{3D}}}, D_{\phi^{\mathrm{3D}}})$ outputting 3D representations $\hat{\theta}$ without ever observing ground-truth 3D latents.
+In Progressive Rendering Distillation (PRD) (\cref{ch3:fig:prd_scheme}b and \cref{ch3:alg:prd}), we choose a fixed, uniformly spaced decreasing schedule of $K$ timesteps $T = t_1 > t_2 > \cdots > t_K = T/K$ (with $K = 4$ by default).
+
+Starting from random Gaussian noise $\hat{\boldsymbol{z}}_0 \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$ (at $t_1 = T$, $\alpha_T \approx 0$ and $\sigma_T \approx 1$), each progressive step $k \in \{1, \dots, K\}$ proceeds in four stages.
+First, the previous clean latent estimate is re-noised to timestep $t_k$ via $\boldsymbol{z}_{t_k} = \alpha_{t_k} \hat{\boldsymbol{z}}_0 + \sigma_{t_k} \boldsymbol{\epsilon}$ using the DDPM schedule~\cite{ho2020denoising} with $\boldsymbol{\epsilon} \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$.
+Second, the adapted generator predicts an updated clean latent $\hat{\boldsymbol{z}}_0 = \boldsymbol{z}_{\phi^{\mathrm{3D}}}(\boldsymbol{z}_{t_k}; t_k, y)$ and decodes it into a 3D representation $\hat{\theta} = D_{\phi^{\mathrm{3D}}}(\hat{\boldsymbol{z}}_0)$.
+Third, we render $N$ camera views $\{\boldsymbol{x}_{\pi_i} = g(\hat{\theta}, \pi_i)\}_{i=1}^{N}$ and compute the multi-teacher score distillation gradient $\frac{1}{K}\nabla_{\phi^{\mathrm{3D}}} \mathcal{L}_{\phi^{\mathrm{2D}}}$.
+Finally, we accumulate the step gradient without backpropagating through earlier denoising steps $1, \dots, k-1$, and pass the detached $\hat{\boldsymbol{z}}_0$ to step $k+1$.
+
+Detaching gradients across progressive steps is essential.
+It avoids the memory overhead and gradient instability of differentiating through multi-step diffusion chains~\cite{clark2023directly,prabhudesai2023aligning}, while remaining well-conditioned because $\phi^{\mathrm{3D}}$ is initialized from the pretrained prior $\phi^{\mathrm{SD}}$.
+Supervising every step along the $K$-step schedule also naturally distills the adapted backbone into a few-step generator: at inference time, TriplaneTurbo runs just $K = 4$ DDIM~\cite{song2020denoising} steps to synthesize a full textured mesh in $1.23$ seconds.
+
+\begin{algorithm}[tb]
+  \caption{Progressive Rendering Distillation (PRD)}
+  \label{ch3:alg:prd}
+  \begin{algorithmic}[1]
+    \Require SD-adapted native 3D generator $(\boldsymbol{z}_{\phi^{\mathrm{3D}}}, D_{\phi^{\mathrm{3D}}})$, multi-view teacher score distillation objective $\mathcal{L}_{\phi^{\mathrm{2D}}}$, text prompt corpus $S_y$, number of rendered views $N$, progressive step count $K$
+    \State Define fixed decreasing timesteps $T = t_1 > t_2 > \cdots > t_K = T/K > 0$
+    \While{not converged}
+      \State Sample text prompt $y \in S_y$ and initialize $\hat{\boldsymbol{z}}_0 \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$
+      \State Reset accumulated gradient buffer $\boldsymbol{g} \leftarrow \boldsymbol{0}$
+      \For{$k = 1$ to $K$}
+        \State Sample $\boldsymbol{\epsilon} \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$ and form $\boldsymbol{z}_{t_k} \leftarrow \alpha_{t_k}\mathrm{NoGrad}(\hat{\boldsymbol{z}}_0) + \sigma_{t_k}\boldsymbol{\epsilon}$
+        \State Predict clean latent $\hat{\boldsymbol{z}}_0 \leftarrow \boldsymbol{z}_{\phi^{\mathrm{3D}}}(\boldsymbol{z}_{t_k}; t_k, y)$
+        \State Decode 3D representation $\hat{\theta} \leftarrow D_{\phi^{\mathrm{3D}}}(\hat{\boldsymbol{z}}_0)$
+        \State Sample $N$ camera poses $\{\pi_1, \dots, \pi_N\}$ and render $\boldsymbol{x}_{\pi_i} \leftarrow g(\hat{\theta}, \pi_i)$
+        \State Compute multi-teacher loss $\mathcal{L} \leftarrow \mathcal{L}_{\phi^{\mathrm{2D}}}(\boldsymbol{x}_{\pi_1}, \dots, \boldsymbol{x}_{\pi_N}; \pi_1, \dots, \pi_N, y)$
+        \State Accumulate step gradient $\boldsymbol{g} \leftarrow \boldsymbol{g} + \frac{1}{K}\nabla_{\phi^{\mathrm{3D}}}\mathcal{L}$
+      \EndFor
+      \State Update $\phi^{\mathrm{3D}}$ using optimizer with accumulated gradient $\boldsymbol{g}$
+    \EndWhile
+    \State \Return Adapted generator $(\boldsymbol{z}_{\phi^{\mathrm{3D}}}, D_{\phi^{\mathrm{3D}}})$
+  \end{algorithmic}
+\end{algorithm}
+
+\subsection{Parameter-Efficient Triplane Adaptation (PETA)}
+\label{ch3:sec:peta}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.98\textwidth]{ch3_prd/Parameter-Efficient-Triplane-Adaptor_v3.drawio.png}
+  \caption[Architecture of TriplaneTurbo and Parameter-Efficient Triplane Adaptation (PETA).]{\textbf{Architecture of TriplaneTurbo and PETA.} Built on a frozen Stable Diffusion backbone, PETA adds $2.5\%$ trainable parameters ($22.6$M) to generate six $256\times256\times32$ feature planes forming disentangled geometry ($\theta_{\mathrm{geo}}$) and texture ($\theta_{\mathrm{tex}}$) Triplanes in four steps. Shared LoRAs adapt Res-Blocks and cross-attention uniformly, while six plane-specific LoRAs adapt the self-attention linear projections ($\mathrm{to\_Q}, \mathrm{to\_K}, \mathrm{to\_V}, \mathrm{to\_Out}$) across planes.}
+  \label{ch3:fig:peta}
+\end{figure}
+
+Although PRD is compatible with different 3D representations, we instantiate it with a disentangled dual-Triplane representation~\cite{chan2022efficient,gao2022get3d,sun2022ide}, forming TriplaneTurbo (\cref{ch3:fig:peta}).
+Specifically, the decoded 3D asset $\theta = (\theta_{\mathrm{geo}}, \theta_{\mathrm{tex}})$ consists of six orthogonal $256\times256\times32$ feature planes: three planes for the geometry Triplane $\theta_{\mathrm{geo}}$ and three for the texture Triplane $\theta_{\mathrm{tex}}$.
+For any 3D query point, features bilinearly interpolated from $\theta_{\mathrm{geo}}$ are decoded by lightweight two-layer MLPs into Signed Distance Function (SDF) values and vertex deformations for differentiable iso-surface extraction~\cite{shen2021deep,wei2023neumanifold}.
+Meanwhile, $\theta_{\mathrm{tex}}$ is decoded by a separate two-layer MLP into RGB surface appearance.
+To emit $32$-channel feature planes, we replace only the final convolutional layer of SD's VAE decoder.
+Because of the VAE's $8\times$ spatial compression, the U-Net operates on a latent tensor of shape $6\times32\times32\times4$, compared with SD's native $1\times64\times64\times4$ image latent.
+
+To synchronize geometric and appearance information across all six orthogonal planes, we inflate SD's 2D self-attention blocks into cross-plane self-attention~\cite{shi2023mvdream,long2023wonder3d,shi2023zero123plus,vaswani2017attention}.
+Rather than fine-tuning all U-Net weights, which causes catastrophic forgetting of SD's text semantics and high GPU memory cost, we propose Parameter-Efficient Triplane Adaptation (PETA).
+PETA freezes all pretrained SD parameters and adapts the network in two complementary ways.
+
+\noindent\textbf{Uniform Adaptation in Res-Blocks and Cross-Attention.}
+For convolutional residual blocks and text-conditioned cross-attention layers, we apply standard shared LoRA adapters~\cite{hu2021lora} uniformly across all six planes.
+This preserves SD's strong text grounding while adapting local spatial feature extraction.
+
+\noindent\textbf{Plane-Specific Adaptation in Self-Attention.}
+Because the $XY$, $YZ$, and $XZ$ planes of geometry ($\theta_{\mathrm{geo}}$) and texture ($\theta_{\mathrm{tex}}$) follow distinct statistical distributions, we apply six separate plane-specific LoRA branches to each of the four linear projections ($\mathrm{to\_Q}$, $\mathrm{to\_K}$, $\mathrm{to\_V}$, and $\mathrm{to\_Out}$) in every self-attention block.
+In each linear projection, the frozen base layer first processes features from all six planes together in a single batched pass.
+Each plane's dedicated LoRA residual is then added independently before cross-plane attention is computed.
+With a default LoRA rank of $16$ (extensible to alternatives such as AdaLoRA~\cite{zhang2023adalora} or VeRA~\cite{kopiczko2023vera}), PETA adds only $2.5\%$ extra trainable parameters ($22.6$M) to the frozen SD U-Net.
+Together with the adapted VAE decoder and the three lightweight two-layer decoding MLPs (color, SDF, and deformation in \cref{ch3:fig:peta}), these parameters are jointly optimized for native 3D mesh generation.
+
+\subsection{Multi-Teacher Supervision and Dual Rendering}
+\label{ch3:sec:distill_details}
+
+\noindent\textbf{Complementary Multi-Teacher Distillation.}
+Relying on any single 2D teacher introduces clear limitations.
+Stable Diffusion ($\phi^{\mathrm{SD}}$) excels at creative text semantics and sharp appearance, but lacks camera awareness and can trigger Janus artifacts~\cite{armandpour2023re}.
+MVDream ($\phi^{\mathrm{MV}}$)~\cite{shi2023mvdream} enforces four-view RGB consistency, yet weakens prompt adherence on unusual concepts~\cite{wang2023imagedream}.
+Moreover, neither model provides direct geometric supervision.
+We therefore combine three complementary teachers at every PRD step over $N=4$ azimuthally uniform views $\{\pi_1, \dots, \pi_4\}$.
+Specifically, SD ($\mathcal{L}_{\mathrm{SD}}$) supervises one randomly sampled RGB view $\boldsymbol{x}_\pi$ to anchor creative text comprehension.
+MVDream ($\mathcal{L}_{\mathrm{MV}}$) jointly supervises all four RGB views $\{\boldsymbol{x}_{\pi_1}, \dots, \boldsymbol{x}_{\pi_4}\}$ to enforce multi-view appearance consistency.
+RichDreamer ($\mathcal{L}_{\mathrm{RD}}$)~\cite{qiu2023richdreamer} jointly supervises the four concatenated normal and depth renderings $\{\boldsymbol{x}'_{\pi_1}, \dots, \boldsymbol{x}'_{\pi_4}\}$ to sculpt crisp 3D surface geometry.
+
+\noindent\textbf{ASD Training Objective with Stabilized Normalization.}
+To distill all three teachers stably into the deep adapted U-Net, we adopt our Asynchronous Score Distillation (ASD) objective from Chapter~\ref{chap:scaledreamer}~\cite{ma2024scaledreamer} in clean-latent prediction form.
+Encoding rendered views $\boldsymbol{x}_\pi$ into teacher latents $\boldsymbol{z}_\pi$ and diffusing to $\boldsymbol{z}_{\pi, t}$ and $\boldsymbol{z}_{\pi, t+\Delta t}$, the gradient with respect to $\phi^{\mathrm{3D}}$ is:
+\begin{equation}
+  \begin{aligned}
+    \nabla_{\phi^{\mathrm{3D}}}\mathcal{L}_{\phi^{\mathrm{2D}}}(\boldsymbol{x}_\pi; \pi, y) = \mathbb{E}_{t, \boldsymbol{\epsilon}, \Delta t}\!\Bigl[
+      \omega(t)\bigl(
+        &\boldsymbol{z}_{\phi^{\mathrm{2D}}}^{\mathrm{CFG}}(\boldsymbol{z}_{\pi, t}; t, \pi, y) \\
+        &- \boldsymbol{z}_{\phi^{\mathrm{2D}}}(\boldsymbol{z}_{\pi, t+\Delta t}; t+\Delta t, \pi, y)
+      \bigr)\frac{\partial \boldsymbol{z}_\pi}{\partial \phi^{\mathrm{3D}}}
+    \Bigr],
+  \end{aligned}
+  \label{ch3:eq:prd_asd}
+\end{equation}
+where $t \sim \mathcal{U}[T_{\mathrm{min}}, T_{\mathrm{max}}]$ ($T_{\mathrm{max}}=980$ fixed and $T_{\mathrm{min}}$ linearly annealed from $500$ to $20$), $\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$, and $\omega(t)$ adopts a stabilized DMD-style adaptive normalization~\cite{yin2024one,wu2024one,sun2024pixel}:
+\begin{equation}
+  \omega(t) = \frac{1}{\mathrm{NoGrad}\!\left(\mathrm{Mean}\!\left|\boldsymbol{z}_\pi - \boldsymbol{z}_{\phi^{\mathrm{2D}}}^{\mathrm{CFG}}(\boldsymbol{z}_{\pi, t}; t, \pi, y)\right|\right) + \delta},
+  \label{ch3:eq:prd_weight}
+\end{equation}
+with $\delta = 0.1$ stabilizing small residuals, where $\mathrm{Mean}|\cdot|$ computes the $L_1$ average across spatial, channel, and view dimensions.
+For teacher guidance, RD uses $\text{CFG}=20$ with $\eta=0.1$, MV linearly anneals $\text{CFG}$ from $20$ to $10$ with $\eta=0$, and SD uses $\text{CFG}=5$ with $\eta=0$ (consistent with~\cite{sun2024pixel}).
+Sparsity~\cite{poole2022dreamfusion} and eikonal~\cite{yariv2021volume} geometric regularizers are applied with weights linearly decayed from $1$ to $0$.
+
+\noindent\textbf{Dual Volumetric--Mesh Rendering.}
+Supervising SDF-extracted meshes alone via differentiable Marching Cubes (DiffMC)~\cite{wei2023neumanifold} is unstable because the SDF field can drift to a uniform sign across 3D space, causing the zero-level set to vanish.
+Conversely, pure volumetric rendering (NeuS~\cite{wang2021neus}) is limited by GPU memory to low resolution ($128\times128$), yielding blurry textures and coarse surfaces.
+We therefore combine both in a dual rendering pipeline: $128\times128$ NeuS volume rendering supplies continuous supervision across the full 3D space, while $512\times512$ DiffMC mesh rasterization sharpens fine surface geometry and textures (using the zero-level-set fallback from~\cite{xu2024instantmesh} whenever empty SDF crossings occur).
+During backpropagation, volume-rendering gradients to the texture MLP are linearly decayed from $1.0$ to $0.01$ to avoid low-resolution texture blur, and mesh-rasterization gradients to the SDF and deformation MLPs are scaled by $0.001$ to keep geometry training stable.
+
+\section{Experiments}
+\label{ch3:sec:experiments}
+
+\subsection{Experimental Settings}
+\label{ch3:sec:exp_settings}
+
+\noindent\textbf{Training Data and Setup.}
+For a fair comparison with prior methods, we first train TriplaneTurbo on the 360K Objaverse object captions released by 3DTopia~\cite{hong20243dtopia} using SD-v2.1-base~\cite{sdv2.1base} for $15\text{K}$ iterations (learning rate $2\times10^{-4}$, costing $40$ hours on 8 NVIDIA H20 GPUs).
+To evaluate the data scalability unlocked by 3D-data-free adaptation, we further collect an expanded corpus of $1.6\text{M}$ imaginative text prompts from HuggingFace (sourced from DALL-E and Midjourney prompt collections) and train an expanded variant (+ More Text Data).
+
+\noindent\textbf{Baselines and Evaluation Protocol.}
+We compare against state-of-the-art fast text-to-mesh methods that produce textured meshes within one minute: Shap-E~\cite{jun2023shap}, Direct3D~\cite{liu2024direct}, 3DTopia~\cite{hong20243dtopia}, PI3D~\cite{liu2024pi3d}, GVGEN~\cite{he2024gvgen}, LN3Diff~\cite{lan2024ln3diff}, and LGM~\cite{tang2024lgm}.
+We also include qualitative comparisons against published visual results of LATTE3D~\cite{xie2024latte3d}, PI3D~\cite{liu2024pi3d}, and HexaGen3D~\cite{mercier2024hexagen3d}, whose weights are not publicly released.
+Following standard protocol~\cite{liu2024pi3d,poole2022dreamfusion}, we evaluate all DreamFusion gallery prompts with CLIP ViT-B/32~\cite{radford2021learning} by rendering four views at $512\times512$ resolution ($15^\circ$ elevation; azimuths $0^\circ, 90^\circ, 180^\circ, 270^\circ$) without slow post-processing.
+We report CLIP Score (C.S.)~\cite{hessel2021clipscore}, CLIP R-Precision (R@1)~\cite{radford2021learning}, and end-to-end mesh generation latency on an NVIDIA H20 GPU.
+Gaussian-based baselines (LGM and GVGEN) are converted to textured meshes using LGM's official conversion script.
+
+\subsection{Comparison with State-of-the-Art Methods}
+\label{ch3:sec:exp_main}
+
+\noindent\textbf{Generation Quality, Pose Consistency, and Inference Speed.}
+\Cref{ch3:tab:comparison,ch3:fig:comparison} present the quantitative and qualitative comparisons.
+Trained on the same 360K captions without any 3D assets, TriplaneTurbo surpasses all competing supervised methods on every metric.
+It achieves a CLIP Score of $68.2$ and R@1 of $32.3\%$ (versus $67.4$ / $28.3\%$ for LGM and $65.9$ / $25.2\%$ for PI3D) while running in only $1.23$ seconds, which is $2.4\times$ faster than PI3D, $6.6\times$ faster than LN3Diff, and $45.6\times$ faster than LGM.
+
+\input{tables/ch3_prd/comparison}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.98\textwidth]{ch3_prd/Comparision_v4.drawio.png}
+  \caption[Qualitative comparison of instant text-to-mesh generation against state-of-the-art baselines.]{\textbf{Qualitative comparison of instant text-to-mesh generation.} Evaluated on challenging DreamFusion gallery prompts against Shap-E, Direct3D, 3DTopia, GVGEN, LN3Diff, and LGM, TriplaneTurbo generates complete, pose-aligned, and vividly textured meshes across creative concepts.}
+  \label{ch3:fig:comparison}
+\end{figure}
+
+Two qualitative advantages stand out in \cref{ch3:fig:comparison}.
+First, supervised baselines frequently suffer from pose misalignment.
+For example, Direct3D, Shap-E, and GVGEN orient ``\textit{A teal moped}'' sideways or backward because 3D training repositories contain noisy canonical orientations.
+In PRD, exposing the generated 3D asset to multi-view teachers across $K=4$ progressive steps reduces the effect of occasional directional noise and enforces consistent pose alignment.
+Second, supervised generators struggle with creative compositional prompts such as ``\textit{A robot tiger}'', which rarely appear in everyday-object 3D datasets.
+By adapting SD directly without 3D data, TriplaneTurbo inherits SD's rich visual semantics and synthesizes coherent shapes and vibrant textures.
+
+\begin{figure}[tb]
+  \centering
+  \begin{subfigure}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Comparison_PI3D_v1.drawio.png}
+    \caption{Comparison with PI3D~\cite{liu2024pi3d}.}
+    \label{ch3:fig:comp_pi3d}
+  \end{subfigure}%
+  \hfill
+  \begin{subfigure}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Comparison_HexaGen3D_v1.drawio.png}
+    \caption{Comparison with HexaGen3D~\cite{mercier2024hexagen3d}.}
+    \label{ch3:fig:comp_hexagen}
+  \end{subfigure}
+  \par\smallskip
+  \begin{subfigure}[t]{0.58\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Comparison_LATTE3D_v1.png}
+    \caption{Comparison with LATTE3D~\cite{xie2024latte3d}.}
+    \label{ch3:fig:comp_latte3d}
+  \end{subfigure}
+  \caption[Additional qualitative comparisons against SD-adapted and distillation-trained native 3D generators.]{\textbf{Additional qualitative comparisons against closed-weight native 3D generators.} Using published results for (a) PI3D, (b) HexaGen3D (supervised SD adaptation), and (c) LATTE3D (from-scratch score distillation), TriplaneTurbo delivers better pose alignment, sharper geometry, and richer textures.}
+  \label{ch3:fig:comp_closed}
+\end{figure}
+
+\noindent\textbf{Additional Comparisons with SD-Adapted and Score-Distilled Generators.}
+\Cref{ch3:fig:comp_closed} further compares TriplaneTurbo with PI3D~\cite{liu2024pi3d}, HexaGen3D~\cite{mercier2024hexagen3d}, and LATTE3D~\cite{xie2024latte3d}.
+Compared with supervised SD adapters (PI3D and HexaGen3D), TriplaneTurbo avoids sideways pose artifacts (\eg, ``\textit{A dalmatian wearing a fireman's hat}'') and renders more vivid colors.
+Compared with LATTE3D, which trains a native 3D generator from scratch via score distillation, adapting pretrained SD produces markedly cleaner geometry (\eg, ``\textit{A pile of dice on a green tabletop}'') and more natural textures (\eg, ``\textit{A blue tulip}'').
+
+\noindent\textbf{Scaling Up the Text Corpus to 1.6M Prompts.}
+Because PRD requires only text prompts, scaling training data needs no 3D asset collection.
+Expanding the corpus from 360K Objaverse captions to $1.6\text{M}$ creative prompts raises CLIP Score by $+6.9$ points ($68.2 \to 75.1$) and R@1 by $+13.7$ percentage points ($32.3\% \to 46.0\%$) at the exact same $1.23$\,s latency (\cref{ch3:tab:comparison}).
+Additional examples in \cref{ch3:fig:supp_showcase} illustrate TriplaneTurbo's generalization on intricate and imaginative concepts.
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.80\textheight,keepaspectratio]{ch3_prd/Showcase_supp_v1-1.drawio_lq.jpg}
+  \caption[Additional textured meshes generated by TriplaneTurbo trained on the expanded text corpus.]{\textbf{Extended showcase from TriplaneTurbo trained on the 1.6M prompt corpus (Part 1).} Scaling text-only training data improves generalization to complex and imaginative concepts.}
+  \label{ch3:fig:supp_showcase}
+\end{figure}
+
+\begin{figure}[p]
+  \ContinuedFloat
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.80\textheight,keepaspectratio]{ch3_prd/Showcase_supp_v1-2.drawio_lq.jpg}
+  \caption[]{\textbf{Extended showcase from TriplaneTurbo trained on the 1.6M prompt corpus (Part 2, continued).} Additional textured meshes generated across diverse open-domain prompts.}
+\end{figure}
+
+\FloatBarrier
+\subsection{Ablation Studies}
+\label{ch3:sec:ablation}
+
+We systematically evaluate each design choice in PRD and PETA in \cref{ch3:tab:ablation_prd_peta,ch3:tab:ablation_more} and \cref{ch3:fig:ablation_prd_peta,ch3:fig:ablation_more}.
+
+\input{tables/ch3_prd/ablation-prd-peta}
+
+\begin{figure}[tb]
+  \centering
+  \begin{subfigure}[t]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Ablation_v2-1-1.drawio.png}
+    \caption{PRD progressive step count $K \in \{1, 2, 4\}$.}
+    \label{ch3:fig:abl_k}
+  \end{subfigure}%
+  \hfill
+  \begin{subfigure}[t]{0.46\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Ablation_v2-1-2.drawio.png}
+    \caption{Full Tuning vs.\ Basic LoRA vs.\ PETA.}
+    \label{ch3:fig:abl_peta}
+  \end{subfigure}
+  \caption[Qualitative ablations on PRD step count $K$ and PETA design.]{\textbf{Qualitative ablations on PRD step count $K$ and PETA design.} We compare (a) progressive step count $K \in \{1, 2, 4\}$ in PRD and (b) full-parameter fine-tuning, parameter-matched Basic LoRA, and plane-specific PETA.}
+  \label{ch3:fig:ablation_prd_peta}
+\end{figure}
+
+\noindent\textbf{Effectiveness of Progressive Steps ($K$).}
+Setting $K=1$ reduces PRD to single-step score distillation, forcing the adapted U-Net to bridge the 2D-to-3D gap and perform one-step generation simultaneously.
+As shown in \cref{ch3:tab:ablation_k,ch3:fig:abl_k}, this setting severely degrades 3D structure (C.S.\ $50.9$, R@1 $14.4\%$).
+Increasing to $K=2$ yields recognizable yet coarse shapes ($62.6$ / $22.4\%$), while $K=4$ achieves the best balance between quality and latency ($68.2$ / $32.3\%$ in $1.23$\,s).
+
+\noindent\textbf{Effectiveness of PETA.}
+As reported in \cref{ch3:tab:ablation_peta,ch3:fig:abl_peta}, full-parameter tuning destabilizes SD and causes catastrophic forgetting (C.S.\ $35.8$, R@1 $0.35\%$).
+Parameter-matched vanilla LoRA (Basic LoRA, $22.6$M parameters shared uniformly across all six planes) stabilizes optimization but produces blurry shapes and weak text alignment ($54.2$ / $11.1\%$) because it ignores the distinct feature distributions of the geometry and texture planes.
+PETA's plane-specific self-attention LoRAs lift C.S.\ by $+14.0$ and R@1 by $+21.2$ percentage points under the exact same parameter budget.
+
+\input{tables/ch3_prd/ablation-more}
+
+\begin{figure}[tb]
+  \centering
+  \begin{subfigure}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Ablation_v2-3.drawio.png}
+    \caption{Multi-teacher supervision (SD, MV, RD).}
+    \label{ch3:fig:abl_teachers}
+  \end{subfigure}%
+  \hfill
+  \begin{subfigure}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Ablation_v2-4.drawio.png}
+    \caption{Dual rendering (Vol.\ Render + Mesh Rast.).}
+    \label{ch3:fig:abl_render}
+  \end{subfigure}
+  \par\smallskip
+  \begin{subfigure}[t]{0.52\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch3_prd/Ablation_v2-5.drawio.png}
+    \caption{PETA LoRA rank ($8$, $16$, $32$).}
+    \label{ch3:fig:abl_rank}
+  \end{subfigure}
+  \caption[Diagnostic visual ablations on multi-view teachers, dual rendering, and LoRA rank.]{\textbf{Diagnostic visual ablations on teachers, dual rendering, and LoRA rank.} We validate (a) the complementary roles of SD, MVDream, and RichDreamer, (b) coupling volume rendering with mesh rasterization (cross denotes zero-level-set collapse), and (c) the LoRA rank trade-off in PETA.}
+  \label{ch3:fig:ablation_more}
+\end{figure}
+
+\noindent\textbf{Multi-Teacher Synergy.}
+\Cref{ch3:tab:ablation_more,ch3:fig:abl_teachers} verify the complementary roles of all three teachers.
+Removing SD (w/o SD) leaves only multi-view-finetuned teachers with weaker text comprehension, leading to prompt-inconsistent shapes (\eg, a cracked egg collapsing into stacked discs; C.S.\ $63.0$, R@1 drops from $32.3\%$ to $20.1\%$).
+Removing MVDream (w/o MV) introduces multi-view repetition (\eg, duplicate egg yolks across viewpoints; C.S.\ $67.4$, R@1 $25.9\%$).
+Removing RichDreamer (w/o RD) severely weakens 3D geometric fidelity and structural adherence (\eg, losing the wooden table beneath the egg; C.S.\ drops to $41.5$, R@1 $11.4\%$).
+
+\noindent\textbf{Dual Rendering.}
+As shown in \cref{ch3:tab:ablation_more,ch3:fig:abl_render}, dropping volume rendering (w/o Vol.\ Render) causes the SDF zero-level set to vanish completely (C.S.\ $25.1$, R@1 $0.01\%$).
+Dropping mesh rasterization (w/o Mesh Rast.) leaves low-resolution, dull surfaces lacking metallic highlights (\eg, the golden toilet) as well as broken geometry with gray regions (\eg, the ruined castle; C.S.\ $67.4$, R@1 $25.9\%$).
+Combining both achieves stable training and crisp meshes.
+
+\noindent\textbf{LoRA Rank.}
+\Cref{ch3:tab:ablation_more,ch3:fig:abl_rank} examine the PETA rank setting.
+Rank $8$ underfits fine accessories (\eg, missing the capybara's top hat, R@1 $15.6\%$), while a larger rank of $32$ overfits dataset artifacts inherited by the multi-view teachers (\eg, unwanted square base platforms beneath objects, R@1 $26.6\%$).
+Rank $16$ provides the cleanest trade-off between capacity and regularization.
+
+\section{Conclusion}
+\label{ch3:sec:conclusion}
+
+In this chapter, we proposed Progressive Rendering Distillation (PRD) and Parameter-Efficient Triplane Adaptation (PETA) to adapt Stable Diffusion into an instant, four-step native text-to-mesh generator (TriplaneTurbo) completely without 3D training data.
+By combining progressive denoising with multi-teacher ASD supervision, dual volumetric--mesh rendering, and plane-specific self-attention LoRAs ($2.5\%$ extra parameters), TriplaneTurbo generated pose-consistent textured meshes in $1.23$ seconds and outperformed prior fast text-to-mesh methods.
+Extensive experiments also demonstrated that 3D-data-free adaptation enabled seamless scaling to $1.6$ million creative text prompts, with potential extensions to 3D scene generation, image-to-3D synthesis, and alternative backbones such as Diffusion Transformers (DiT)~\cite{esser2024scaling}.
+
+\noindent\textbf{Limitations.}
+Two practical limitations remain in TriplaneTurbo.
+First, generating exact counts of multiple distinct 3D objects remains difficult and may require layout-aware multi-view teachers.
+Second, full-body human meshes still show limited facial and hand detail, which calls for higher-capacity 3D representations beyond Triplanes.
+More broadly, while Chapters~\ref{chap:scaledreamer} and~\ref{chap:prd} leverage implicit score distillation for 3D-data-free text-to-3D synthesis, modern pretrained native 3D generators (\eg, Trellis) already recover strong geometry on everyday objects yet still exhibit a visual realism gap on imaginative out-of-distribution references.
+In Chapter~\ref{chap:oreo}, we therefore move from implicit score distillation to explicit on-the-fly rendering--editing optimization to align the visual fidelity of pretrained 3D generators.

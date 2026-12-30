@@ -1,0 +1,421 @@
+\chapter{ScaleDreamer: Scalable Text-to-3D Synthesis with Asynchronous Score Distillation}
+\label{chap:scaledreamer}
+
+Training feed-forward text-to-3D generators without scarce paired text--3D datasets provides an appealing path toward fast, open-vocabulary 3D content creation.
+By distilling pretrained two-dimensional (2D) text-to-image diffusion priors into a text-conditioned 3D generator, prompt-amortized score distillation avoids the hours-long per-prompt optimization of early text-to-3D methods and synthesizes 3D assets in seconds.
+However, scaling existing score distillation objectives to large prompt corpora remains difficult.
+Score Distillation Sampling (SDS) produces extreme gradient norms that cause deep 3D networks to diverge numerically.
+Classifier Score Distillation (CSD) provides weak prompt-conditioned geometric guidance, while Variational Score Distillation (VSD) fine-tunes the pretrained diffusion prior in an alternating bi-level loop that degrades text comprehension and triggers mode collapse.
+In this chapter, we investigate how to align a pretrained 2D diffusion prior with the distribution of rendered 3D images across large prompt corpora without modifying the prior weights.
+Observing that frozen diffusion models consistently exhibit lower noise prediction error at earlier timesteps, we propose Asynchronous Score Distillation (ASD), which shifts the diffusion evaluation to a randomly sampled earlier timestep $t + \Delta t$ while keeping all pretrained prior weights frozen.
+Extensive experiments across three representative 3D generator architectures (Hyper-iNGP, 3DConv-net, and Triplane-Transformer), two diffusion priors (Stable Diffusion and MVDream), and prompt corpora scaling up to $100{,}000$ open-domain captions (CP100k) demonstrate that ASD achieves stable training, strong visual fidelity, and high prompt consistency where prior distillation objectives fail.
+
+\section{Introduction}
+\label{ch2:sec:intro}
+
+Text-to-3D generation aims to synthesize realistic 3D assets from textual descriptions~\cite{poole2022dreamfusion}, supporting applications in virtual reality, interactive gaming, and digital media production~\cite{wohlgenannt2020virtual,koster2013theory}.
+As discussed in Chapter~\ref{chap:intro}, many existing text-to-3D approaches~\cite{poole2022dreamfusion,wang2023score,wang2023prolificdreamer,lin2023magic3d,chen2023fantasia3d,tang2023dreamgaussian} rely on prompt-specific optimization, distilling pretrained 2D text-to-image diffusion priors~\cite{rombach2022high,shi2023mvdream,qiu2023richdreamer} into differentiable 3D representations via score distillation.
+Although effective without paired 3D data, optimizing a separate radiance field, signed distance mesh, or Gaussian splat for every text prompt typically takes tens of minutes to hours, limiting interactive use.
+
+Compared with prompt-specific optimization, learning-based 3D generators~\cite{jun2023shap,cao2023large,tang2023volumediffusion} map text prompts directly to 3D assets in seconds.
+However, supervised training on paired 3D object collections~\cite{deitke2023objaverse,wu2023omniobject3d} is constrained by dataset scale, which remains orders of magnitude smaller than web-scale image--text corpora~\cite{schuhmann2022laion}.
+To overcome this data bottleneck, prompt-amortized score distillation methods~\cite{lorraine2023att3d,qian2024atom,xie2024latte3d} supervise a text-conditioned 3D generator over a corpus of text prompts using 2D diffusion priors alone.
+Despite the success of score distillation in single-prompt optimization, applying existing objectives to large-scale generator training often leads to unstable optimization or poor visual quality.
+
+We argue that the core difficulty lies in accurately modeling the distribution of images rendered by the 3D generator across diverse prompts.
+Minimizing the Kullback--Leibler (KL) divergence between the rendered-image distribution and the target 2D diffusion distribution involves two score functions: the target score of the pretrained diffusion prior and the score of the current rendered-image distribution.
+Existing score distillation methods struggle to represent the second score function at scale.
+SDS~\cite{poole2022dreamfusion} replaces the rendered-image score with sampled Gaussian noise, effectively assuming a degenerate Dirac distribution.
+Compensating for this mismatch requires an extreme classifier-free guidance (CFG) scale (\eg, $\text{CFG}=100$), which produces gradient norms over an order of magnitude larger than standard diffusion updates and causes deep 3D generators to diverge numerically~\cite{lorraine2023att3d,xie2024latte3d}.
+CSD~\cite{yu2023text} adopts the unconditional score of the diffusion prior as the opposing term.
+Because this term ignores the text prompt, it provides weak geometric guidance across diverse prompt corpora and often collapses outputs into undersized shapes.
+VSD~\cite{wang2023prolificdreamer} introduces an auxiliary LoRA-adapted diffusion model fine-tuned in tandem with the 3D parameters to fit the rendered-image distribution by minimizing noise prediction error.
+While effective for a single prompt, this alternating bi-level optimization~\cite{thanh2020catastrophic} alters the pretrained diffusion weights across thousands of prompts, eroding text comprehension and causing mode collapse as the prompt corpus grows.
+
+These limitations raise a natural question: \emph{can we reduce the noise prediction error to align with the rendered-image distribution, as VSD's fine-tuning seeks to do, without modifying any parameters of the pretrained 2D diffusion model?}
+Through systematic analysis across $\boldsymbol{\epsilon}$-prediction, $\boldsymbol{v}$-prediction, and 3D diffusion models, we observe a consistent property: evaluating a frozen diffusion model at an earlier timestep $t + \Delta t$ (higher noise level) systematically yields lower noise prediction error than evaluating it at timestep $t$.
+Building on this observation, we propose \textbf{Asynchronous Score Distillation (ASD)}, which approximates the rendered-image score by evaluating the frozen pretrained prior at a randomly shifted earlier timestep $t + \Delta t$, where $\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$.
+Because the pretrained diffusion prior remains completely frozen, ASD avoids bi-level optimization, preserves text comprehension across large prompt corpora, maintains bounded gradient norms under moderate CFG ($\text{CFG}=7.5$), and scales stably to $100{,}000$ open-domain prompts (\cref{ch2:fig:teaser}).
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch2_scaledreamer/ScalaDreamer_Teaser_v3.jpg}
+  \caption[Representative text-to-3D synthesis results produced by Asynchronous Score Distillation (ASD).]{\textbf{Representative text-to-3D synthesis results produced by Asynchronous Score Distillation (ASD).} Top two rows: prompt-specific text-to-3D optimization on Instant-NGP. Bottom row: prompt-amortized text-to-3D synthesis, where a single feed-forward 3D generator is trained without paired 3D ground truth on corpora scaling up to 100K diverse text prompts.}
+  \label{ch2:fig:teaser}
+\end{figure}
+
+In summary, the main contributions of this chapter are threefold:
+\begin{itemize}
+  \item We analyze why existing score distillation objectives (SDS, CSD, and VSD) fail to scale in prompt-amortized text-to-3D training, tracing numerical divergence and mode collapse to inaccurate or weight-corrupting approximations of the rendered-image score.
+  \item We propose Asynchronous Score Distillation (ASD), a single-level objective that reduces noise prediction error through stochastic timestep shifting on a frozen diffusion prior, keeping gradient norms bounded and text comprehension intact.
+  \item We validate ASD across prompt-specific and prompt-amortized settings, three generator architectures (Hyper-iNGP, 3DConv-net, and Triplane-Transformer), two diffusion priors (Stable Diffusion and MVDream), and five prompt corpora up to our curated 100K-prompt benchmark (CP100k).
+\end{itemize}
+
+\section{Related Work}
+\label{ch2:sec:related}
+
+To position ASD relative to prior text-to-3D pipelines, we review prompt-specific optimization and prompt-amortized training before formulating representative score distillation objectives within a unified mathematical view that directly motivates \cref{ch2:sec:method}.
+
+\noindent\textbf{Prompt-Specific Text-to-3D Optimization.}
+Score distillation~\cite{poole2022dreamfusion,wang2023score} connects 2D diffusion models with 3D representations by backpropagating image-space score gradients $\nabla_\theta \mathcal{L}(\theta, y) = \frac{\partial \mathcal{L}(\boldsymbol{x}, y)}{\partial \boldsymbol{x}} \frac{\partial \boldsymbol{x}}{\partial \theta}$ through differentiable rendering $\boldsymbol{x} = g(\theta, \pi)$.
+Numerous studies have paired SDS or its variants with diverse 3D representations, including NeRF and Instant-NGP~\cite{poole2022dreamfusion,muller2022instant,wang2023prolificdreamer,metzer2023latent}, DMTet meshes~\cite{lin2023magic3d,chen2023fantasia3d,shen2021deep}, and 3D Gaussians~\cite{tang2023dreamgaussian,yi2023gaussiandreamer,liang2023luciddreamer}.
+Multi-view diffusion priors~\cite{shi2023mvdream,qiu2023richdreamer,liu2023unidream,zhao2023efficientdreamer} further mitigate the multi-face Janus artifact~\cite{armandpour2023re}.
+Despite strong zero-shot fidelity, prompt-specific optimization must restart from scratch for every prompt and consumes tens of minutes to hours per asset.
+
+\noindent\textbf{Prompt-Amortized and Data-Driven Text-to-3D Generation.}
+Supervised data-driven 3D generators~\cite{jun2023shap,cao2023large,tang2023volumediffusion,ren2023xcube,hong2023lrm,tang2024lgm,xu2023dmv3d} amortize 3D synthesis into feed-forward networks trained on 3D object datasets~\cite{deitke2023objaverse,wu2023omniobject3d,yu2023mvimgnet}.
+They generate 3D assets in seconds, but their text generalization is limited by the modest scale of paired text--3D collections.
+Prompt-amortized score distillation~\cite{lorraine2023att3d,li2023instant3d,qian2024atom,xie2024latte3d} seeks both fast inference and open-vocabulary coverage by training a generator $\theta = \mathcal{G}(y)$ directly with 2D diffusion priors over a prompt set $S_y$:
+\begin{equation}
+  \min_{\mathcal{G}} \; \mathbb{E}_{\pi,\, y \in S_y,\, \boldsymbol{x} = g(\mathcal{G}(y), \pi)}\!\left[\mathcal{L}(\boldsymbol{x}, y)\right].
+  \label{ch2:eq:amortized_obj}
+\end{equation}
+ATT3D~\cite{lorraine2023att3d} pioneered this direction by training a prompt-conditioned Hyper-iNGP with SDS, yet required spectral normalization and stayed limited to small templated prompt sets.
+AToM~\cite{qian2024atom} and LATTE3D~\cite{xie2024latte3d} explored alternative architectures and regularization, but scaling score distillation stably to deep 3D networks and open-domain corpora of $100{,}000$ prompts remained hindered by the distillation objective itself.
+
+\noindent\textbf{Unified View of Score Distillation Objectives.}
+Let $\phi$ denote a pretrained 2D diffusion prior encoding the conditional image distribution $p^\phi(\boldsymbol{x} \mid y)$, and let $q^\theta(\boldsymbol{x} \mid \pi)$ denote the distribution of images rendered from 3D representation $\theta$ at camera pose $\pi$.
+As shown in ProlificDreamer~\cite{wang2023prolificdreamer}, score distillation minimizes the timestep-weighted KL divergence across diffused distributions:
+\begin{equation}
+  \mathcal{L}(\theta, y) = \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}, \boldsymbol{x}=g(\theta, \pi)}\!\left[\omega(t)\, D_{\mathrm{KL}}\!\left(q_t^\theta(\boldsymbol{x}_t \mid \pi) \,\|\, p_t^\phi(\boldsymbol{x}_t \mid y^\pi)\right)\right],
+  \label{ch2:eq:kl_obj}
+\end{equation}
+where $\boldsymbol{x}_t = \alpha_t \boldsymbol{x} + \sigma_t \boldsymbol{\epsilon}$ with $\boldsymbol{\epsilon} \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$, $\omega(t)$ is a timestep weighting schedule, and $y^\pi$ denotes the view-augmented or camera-conditioned prompt~\cite{poole2022dreamfusion,shi2023mvdream}.
+Differentiating \cref{ch2:eq:kl_obj} with respect to $\theta$ yields the difference between two score functions~\cite{song2020score,wang2023prolificdreamer}:
+\begin{equation}
+  \begin{aligned}
+    \nabla_\theta \mathcal{L}(\theta, y) = \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}}\!\Big[\omega(t)\Big(
+      &\underbrace{-\sigma_t \nabla_{\boldsymbol{x}_t} \log p_t^\phi(\boldsymbol{x}_t \mid y^\pi)}_{\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi)} \\
+      &- \underbrace{\big(-\sigma_t \nabla_{\boldsymbol{x}_t} \log q_t^\theta(\boldsymbol{x}_t \mid \pi)\big)}_{\boldsymbol{\epsilon}_\theta(\boldsymbol{x}_t; t, \pi, y)}
+    \Big)\frac{\partial \boldsymbol{x}}{\partial \theta}\Big].
+  \end{aligned}
+  \label{ch2:eq:dual_score}
+\end{equation}
+The first term is parameterized directly by the pretrained denoiser $\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi)$ and pulls rendered views toward the target text-conditioned distribution.
+The second term $\boldsymbol{\epsilon}_\theta(\boldsymbol{x}_t; t, \pi, y)$ models the score of the current rendered-image distribution and acts as a repulsion term.
+As summarized in \cref{ch2:tab:formulas}, SDS~\cite{poole2022dreamfusion}, CSD~\cite{yu2023text}, VSD~\cite{wang2023prolificdreamer}, and our ASD differ primarily in how they approximate $\boldsymbol{\epsilon}_\theta(\boldsymbol{x}_t; t, \pi, y)$.
+
+\input{tables/ch2_scaledreamer/formulas}
+
+In particular, VSD trains an auxiliary LoRA-adapted diffusion model $\boldsymbol{\epsilon}_{\phi'}$ via alternating noise-prediction minimization such that:
+\begin{equation}
+  \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}}\!\left[\|\boldsymbol{\epsilon}_{\phi'}(\boldsymbol{x}_t; t, \pi, y) - \boldsymbol{\epsilon}\|_2^2\right]
+  \;\leq\;
+  \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}}\!\left[\|\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi) - \boldsymbol{\epsilon}\|_2^2\right].
+  \label{ch2:eq:vsd_ineq}
+\end{equation}
+\Cref{ch2:eq:vsd_ineq} highlights a central insight: aligning the auxiliary diffusion model with the rendered-image distribution $q^\theta(\boldsymbol{x} \mid \pi)$ corresponds directly to achieving a lower noise prediction error than the base prior $\boldsymbol{\epsilon}_\phi$ at timestep $t$.
+When training a single 3D generator over thousands of prompts, however, enforcing \cref{ch2:eq:vsd_ineq} by updating $\phi \to \phi'$ through bi-level fine-tuning impairs the prior's broad text comprehension.
+In the next section, we show how to satisfy this inequality using only the frozen pretrained prior.
+
+\clearpage
+\section{Method}
+\label{ch2:sec:method}
+
+\subsection{Asynchronous Score Distillation}
+\label{ch2:sec:asd_objective}
+
+To satisfy the noise-error reduction property of \cref{ch2:eq:vsd_ineq} without changing the weights of the pretrained diffusion prior $\phi$, we examine how the noise prediction accuracy of a frozen diffusion model varies across diffusion timesteps.
+Recall that diffusion models reverse a forward noising process $\boldsymbol{x}_t = \alpha_t \boldsymbol{x} + \sigma_t \boldsymbol{\epsilon}$~\cite{ho2020denoising,song2020score} from early timesteps near $T_{\mathrm{max}}$ (large $\sigma_t$) to late timesteps near $T_{\mathrm{min}}$ (small $\sigma_t$).
+For a fixed image $\boldsymbol{x}$, Gaussian noise draw $\boldsymbol{\epsilon}$, and prompt $y$, we denote a diffusion model evaluated at timestep $t$ as $\boldsymbol{\epsilon}(t)$ and define its noise prediction error as $e(t) = \|\boldsymbol{\epsilon}(t) - \boldsymbol{\epsilon}\|_2^2$.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.84\textwidth]{ch2_scaledreamer/Diffusion_noise_v10.jpg}
+  \caption[Noise prediction error curves of pretrained and VSD-finetuned diffusion models across timesteps.]{\textbf{Noise prediction error curves across diffusion timesteps.} We compare the frozen pretrained diffusion model $e_{PT}(t)$ (blue) against the VSD fine-tuned model $e_{FT}(t)$ (yellow), averaged over 15 Magic3D prompts (16 images per prompt). Shifting the frozen model to an earlier timestep $t + \Delta t$ matches the reduced error level of $e_{FT}(t)$ without updating any diffusion weights.}
+  \label{ch2:fig:diffusion_noise}
+\end{figure}
+
+We plot the curve of $e_{PT}(t)$ for the frozen pretrained Stable Diffusion model $\boldsymbol{\epsilon}_{PT}(t)$ in \cref{ch2:fig:diffusion_noise}.
+Specifically, we take 15 prompts from Magic3D~\cite{lin2023magic3d} and generate 16 images per prompt using VSD~\cite{wang2023prolificdreamer}, obtaining the fine-tuned model $\boldsymbol{\epsilon}_{FT}$ as a by-product.
+For each image, we sample one Gaussian noise instance $\boldsymbol{\epsilon}$ and evaluate single-step noise prediction across 100 timesteps.
+As shown by the blue curve in \cref{ch2:fig:diffusion_noise}, $e_{PT}(t)$ decreases monotonically as $t$ moves from $T_{\mathrm{min}}$ toward $T_{\mathrm{max}}$: earlier timesteps (\eg, $t = 600$) consistently produce much smaller noise prediction errors than later timesteps (\eg, $t = 200$).
+This trend agrees with theoretical analyses of diffusion Lipschitz stability~\cite{yang2023lipschitz}, which show that noise-prediction variance grows sharply as $t \to T_{\mathrm{min}}$.
+Intuitively, as $t \to T_{\mathrm{max}}$, the noisy state $\boldsymbol{x}_t = \alpha_t \boldsymbol{x} + \sigma_t \boldsymbol{\epsilon}$ approaches $\boldsymbol{\epsilon}$, making noise recovery inherently easier for the denoiser.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch2_scaledreamer/noise_pred_curve.jpg}
+  \caption[Generality of monotonically decreasing noise prediction error across diffusion model families.]{\textbf{Generality of monotonically decreasing noise prediction error across diffusion model families.} Noise prediction error $e(t)$ versus timestep $t$ is shown for (a) 2D $\boldsymbol{\epsilon}$-prediction Stable Diffusion v2.1-base, (b) 2D $\boldsymbol{v}$-prediction Stable Diffusion v2.1 (converted to noise predictions), and (c) the 3D Triplane diffusion model DiffTF~\cite{cao2023large}. All three exhibit lower error at earlier timesteps.}
+  \label{ch2:fig:noise_curve_supp}
+\end{figure}
+
+Moreover, \cref{ch2:fig:noise_curve_supp} confirms that this monotonic decrease is not restricted to a single parameterization or modality.
+It holds consistently across 2D $\boldsymbol{\epsilon}$-prediction models (SD-v2.1-base~\cite{sdv2.1base}), 2D $\boldsymbol{v}$-prediction models (SD-v2.1~\cite{salimans2022progressive,sdv2.1}), and 3D Triplane diffusion models (DiffTF~\cite{cao2023large}).
+Consequently, for any timestep $t \in [T_{\mathrm{min}}, T_{\mathrm{max}}]$ and non-negative shift $0 \leq \Delta t \leq T_{\mathrm{max}} - t$, the frozen diffusion prior satisfies:
+\begin{equation}
+  \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}}\!\left[\|\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t + \Delta t}; t + \Delta t, y^\pi) - \boldsymbol{\epsilon}\|_2^2\right]
+  \;\leq\;
+  \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}}\!\left[\|\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi) - \boldsymbol{\epsilon}\|_2^2\right].
+  \label{ch2:eq:asd_ineq}
+\end{equation}
+
+Comparing \cref{ch2:eq:asd_ineq} with VSD's fine-tuning condition in \cref{ch2:eq:vsd_ineq} shows that shifting the frozen prior to an earlier timestep $t + \Delta t$ achieves the same noise-error reduction without modifying $\phi$.
+We therefore approximate the rendered-image score network in \cref{ch2:eq:dual_score} as $\boldsymbol{\epsilon}_\theta(\boldsymbol{x}_t; t, \pi, y) \triangleq \boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^\pi)$, yielding the Asynchronous Score Distillation (ASD) gradient:
+\begin{equation}
+  \nabla_\theta \mathcal{L}_{\mathrm{ASD}}(\theta, y) \triangleq \mathbb{E}_{\pi, t, \boldsymbol{\epsilon}, \Delta t}\!\left[\omega(t)\left(
+    \boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi) - \boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^\pi)
+  \right)\frac{\partial \boldsymbol{x}}{\partial \theta}\right],
+  \label{ch2:eq:asd_grad}
+\end{equation}
+where $\boldsymbol{x}_t = \alpha_t \boldsymbol{x} + \sigma_t \boldsymbol{\epsilon}$ and $\boldsymbol{x}_{t+\Delta t} = \alpha_{t+\Delta t} \boldsymbol{x} + \sigma_{t+\Delta t} \boldsymbol{\epsilon}$ share the same rendered image $\boldsymbol{x}$ and noise sample $\boldsymbol{\epsilon}$ but are evaluated asynchronously at two different timesteps.
+Following VSD~\cite{wang2023prolificdreamer}, we apply $\text{CFG}=7.5$ to the first term $\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi)$ and $\text{CFG}=1.0$ to the asynchronous term $\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^\pi)$.
+Because both terms come from the same frozen text-conditioned prior, gradient norms remain bounded under moderate CFG (unlike SDS), the second term stays conditioned on $y^\pi$ (unlike CSD), and no auxiliary network is ever fine-tuned (unlike VSD).
+
+\subsection{Timestep Shift Scheduling and 2D Validation}
+\label{ch2:sec:timestep_shift}
+
+Applying \cref{ch2:eq:asd_grad} in practice depends on setting the timestep shift $\Delta t$ appropriately with respect to $t$.
+As shown by the yellow curve in \cref{ch2:fig:diffusion_noise}, the fine-tuned error $e_{FT}(t)$ lies strictly below the pretrained error $e_{PT}(t)$ across the entire timestep range.
+However, the horizontal shift required for $e_{PT}(t + \Delta t)$ to match $e_{FT}(t)$ varies with $t$.
+At a late timestep $t_0$, both curves descend steeply, so a small positive shift $\Delta t_0 > 0$ suffices for $e_{PT}(t_0 + \Delta t_0)$ to match $e_{FT}(t_0)$.
+At an earlier timestep $t_1 > t_0$, both curves flatten as they approach $T_{\mathrm{max}}$, so a larger shift $\Delta t_1 > \Delta t_0$ is needed to bridge the vertical gap between $e_{PT}(t_1)$ and $e_{FT}(t_1)$.
+Hence, the shift magnitude should grow as $t$ moves from $T_{\mathrm{min}}$ toward $T_{\mathrm{max}}$, which motivates a linear envelope $\eta(t - T_{\mathrm{min}})$ controlled by a hyperparameter $\eta \in [0, 1]$.
+
+In addition, the exact error gap between $e_{PT}(t)$ and $e_{FT}(t)$ fluctuates across training iterations, rendered views $\boldsymbol{x}$, and text prompts $y$.
+Fixing a deterministic shift $\Delta t = \eta(t - T_{\mathrm{min}})$ can therefore introduce systematic bias.
+Instead, we sample $\Delta t$ randomly from a timestep-dependent uniform range:
+\begin{equation}
+  \Delta t \sim S(t) = \mathcal{U}\!\left[0,\, \eta(t - T_{\mathrm{min}})\right],
+  \label{ch2:eq:shift_sampling}
+\end{equation}
+which covers the neighborhood of the optimal shift across diverse prompts and optimization stages.
+Inspecting the two limits of $\eta$ clarifies how the shift operates.
+When $\eta = 0$ ($\Delta t = 0$), the differing CFG weights ($\text{CFG}=7.5$ vs.\ $1.0$) still yield a contrastive update similar to CSD, but the unshifted second term aligns more with the pretrained 2D distribution than with the rendered distribution, leading to noisy 2D patterns and redundant geometry or floating artifacts in 3D.
+Conversely, if $t + \Delta t$ approaches $T_{\mathrm{max}}$, $\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^\pi)$ approaches $\boldsymbol{\epsilon}$, causing ASD to degenerate toward SDS.
+We find that $\eta = 0.1$ provides a reliable balance across all benchmarks.
+\Cref{ch2:alg:asd} summarizes the complete ASD optimization procedure, which applies identically to prompt-specific optimization ($\theta$) and prompt-amortized generator training ($\theta = \mathcal{G}(y)$).
+
+\begin{algorithm}[tb]
+  \caption{Asynchronous Score Distillation (ASD)}
+  \label{ch2:alg:asd}
+  \begin{algorithmic}[1]
+    \Require 3D representation $\theta$ (or generator $\mathcal{G}$), text prompt corpus $S_y$, shift hyperparameter $\eta$, frozen 2D diffusion prior $\boldsymbol{\epsilon}_\phi$, timestep range $[T_{\mathrm{min}}, T_{\mathrm{max}}]$
+    \While{not converged}
+      \State Sample text prompt $y \in S_y$ and camera pose $\pi$
+      \State Render image $\boldsymbol{x} = g(\theta, \pi)$ \Comment{or $\boldsymbol{x} = g(\mathcal{G}(y), \pi)$ for amortized training}
+      \State Sample timestep $t \sim \mathcal{U}[T_{\mathrm{min}}, T_{\mathrm{max}}]$ and noise $\boldsymbol{\epsilon} \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$
+      \State Sample asynchronous shift $\Delta t \sim \mathcal{U}\!\left[0,\, \eta(t - T_{\mathrm{min}})\right]$
+      \State Compute noisy states $\boldsymbol{x}_t \leftarrow \alpha_t \boldsymbol{x} + \sigma_t \boldsymbol{\epsilon}$ and $\boldsymbol{x}_{t+\Delta t} \leftarrow \alpha_{t+\Delta t} \boldsymbol{x} + \sigma_{t+\Delta t} \boldsymbol{\epsilon}$
+      \State Compute gradient $\boldsymbol{g} \leftarrow \omega(t)\!\left(\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi) - \boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^\pi)\right)\frac{\partial \boldsymbol{x}}{\partial \theta}$
+      \Statex \hspace*{2.2em}$\triangleright$ Replace $\frac{\partial \boldsymbol{x}}{\partial \theta}$ with $\frac{\partial \boldsymbol{x}}{\partial \mathcal{G}}$ for amortized training
+      \State Update $\theta$ (or $\mathcal{G}$) with gradient $\boldsymbol{g}$
+    \EndWhile
+  \end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch2_scaledreamer/2D_exps_V2.jpg}
+  \caption[2D validation experiments comparing SDS, CSD, VSD, and ASD variants along with gradient norms.]{\textbf{2D validation experiments and gradient norm comparison.} Following ProlificDreamer~\cite{wang2023prolificdreamer}, the left and middle columns compare SDS, CSD, VSD, and ASD under different $\Delta t$ schedules. The right column plots gradient norms over optimization steps: SDS produces gradients more than $10\times$ larger than VSD and ASD due to $\text{CFG}=100$, whereas ASD matches VSD's compact gradient range without fine-tuning the prior.}
+  \label{ch2:fig:2d_toy}
+\end{figure}
+
+\noindent\textbf{2D Diagnostic Verification.}
+Before training 3D networks, we verify the timestep shift strategy on the 2D latent optimization benchmark of ProlificDreamer~\cite{wang2023prolificdreamer}.
+As shown in \cref{ch2:fig:2d_toy}, SDS yields heavily oversaturated patterns under $\text{CFG}=100$, while CSD produces blurred and noisy structures.
+For ASD, shifting in the opposite direction toward later timesteps ($\Delta t = \eta(t - T_{\mathrm{min}})$ with $\eta = -0.1$) corrupts the image with strong noise.
+A deterministic positive shift ($\eta = 0.1$) suppresses noise yet loses fine local detail.
+In contrast, stochastic sampling $\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$ ($\eta = 0.1$) matches VSD's sharp visual quality while keeping gradient norms on par with VSD and more than $10\times$ smaller than SDS (\cref{ch2:fig:2d_toy}, right), without any LoRA fine-tuning overhead.
+Extended comparisons across plants, objects, animals, and scenes in \cref{ch2:fig:2d_toy_supp} further confirm that zero shift ($\Delta t = 0$) introduces noisy artifacts similar to CSD, while a constant shift ($\Delta t = \eta T_{\mathrm{max}}$) degrades structure and texture.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.92\textwidth]{ch2_scaledreamer/2D_exps_sup.jpg}
+  \caption[Extended 2D toy comparisons across plants, objects, animals, and scenes.]{\textbf{Extended 2D validation across diverse prompts.} We compare SDS, CSD, VSD, and ASD under four shift schedules: zero shift ($\Delta t = 0$), constant shift ($\Delta t = \eta T_{\mathrm{max}}$), deterministic shift ($\Delta t = \eta(t - T_{\mathrm{min}})$), and stochastic shift ($\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$).}
+  \label{ch2:fig:2d_toy_supp}
+\end{figure}
+
+\subsection{Text-to-3D Generator Architectures and Diffusion Priors}
+\label{ch2:sec:architectures}
+
+As a general score distillation objective, ASD is compatible with diverse 3D generator architectures and 2D diffusion priors.
+We instantiate \textbf{ScaleDreamer} (\cref{ch2:fig:overview}) by pairing ASD with three representative feed-forward 3D generator families and two pretrained diffusion priors to evaluate architectural and prior generality in prompt-amortized training.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.92\textwidth]{ch2_scaledreamer/Scaledreamer_Main_Figure_v4.jpg}
+  \caption[Overview of ScaleDreamer using Asynchronous Score Distillation.]{\textbf{Overview of ScaleDreamer.} Left: ASD serves as a drop-in objective for both prompt-specific 3D optimization and prompt-amortized feed-forward 3D generator training. Right: rendered views are diffused with shared noise $\boldsymbol{\epsilon}$ to asynchronous timesteps $t$ and $t + \Delta t$, and the difference between their noise predictions from the frozen diffusion prior updates the 3D parameters.}
+  \label{ch2:fig:overview}
+\end{figure}
+
+All three generator architectures (\cref{ch2:fig:network_supp}) are conditioned on CLIP~\cite{radford2021learning} text embeddings and represent distinct paradigms of 3D synthesis: hyper-networks, voxel-based networks, and Triplane-based Transformers.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.88\textwidth]{ch2_scaledreamer/Network_v2drawio.jpg}
+  \caption[Architectures and rendering schemes of the three evaluated 3D generators.]{\textbf{Architectures and rendering schemes of the three evaluated 3D generators.} We illustrate the network structures and rendering pipelines for Hyper-iNGP (left), 3DConv-net (middle), and Triplane-Transformer (right).}
+  \label{ch2:fig:network_supp}
+\end{figure}
+
+\noindent\textbf{Hyper-iNGP.}
+Adopted from ATT3D~\cite{lorraine2023att3d}, Hyper-iNGP combines a prompt-agnostic multi-resolution hash grid~\cite{muller2022instant} with a two-layer linear hypernetwork that maps text embeddings into the weights of two color and density decoding layers.
+A separate ray-direction hash grid and hypernetwork synthesize the background.
+
+\noindent\textbf{3DConv-net.}
+Following~\cite{bahmani2023cc3d}, 3DConv-net adapts a StyleGAN2-like modulated convolutional backbone~\cite{karras2020analyzing} to 3D space.
+It progressively upsamples a $4^3$ feature volume into a $128^3$ voxel grid conditioned on text embeddings and Gaussian noise, with 3D biases from $8^3$ to $64^3$ to accelerate convergence.
+Because 3DConv-net is much deeper than Hyper-iNGP, it provides a direct stress test against large gradient norms.
+
+\noindent\textbf{Triplane-Transformer.}
+Following LRM~\cite{hong2023lrm}, Triplane-Transformer processes learnable spatial query tokens through 12 Transformer layers containing self-attention, text-conditioned cross-attention, and feed-forward blocks.
+The resulting tokens are reshaped and upsampled into an explicit Triplane~\cite{chan2022efficient}.
+
+For the frozen 2D diffusion prior, we test both single-view Stable Diffusion (SD-v2.1-base~\cite{rombach2022high,sdv2.1base}) with view-dependent prompting and Perp-Neg~\cite{armandpour2023re}, and multi-view MVDream~\cite{shi2023mvdream}, which synchronizes four camera-conditioned views to suppress the Janus problem.
+Across both priors, we set $\text{CFG}=7.5$ on the first term $\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_t; t, y^\pi)$ and $\text{CFG}=1.0$ on the asynchronous term $\boldsymbol{\epsilon}_\phi(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^\pi)$.
+
+\section{Experiments}
+\label{ch2:sec:experiments}
+
+\subsection{Experimental Settings}
+\label{ch2:sec:exp_settings}
+
+\noindent\textbf{Prompt Corpora.}
+To evaluate scalability progressively from small benchmarks to large open-domain collections, we test five corpora summarized in \cref{ch2:tab:corpus}.
+MG15 contains 15 prompts from Magic3D~\cite{lin2023magic3d}, and DF415 contains 415 diverse prompts from DreamFusion~\cite{poole2022dreamfusion}.
+AT2520 includes 2{,}520 compositional animal prompts from ATT3D~\cite{lorraine2023att3d}, while DL17k includes 17{,}241 compositional daily-activity human prompts from Instant3D~\cite{li2023instant3d} (with 200 held out for testing).
+To test much larger prompt scale, we curate CP100k, which comprises 100{,}000 diverse training prompts and 1{,}000 test prompts sampled from Cap3D~\cite{luo2024scalable}.
+Because our goal is to examine score distillation scalability rather than zero-shot prompt generalization, test prompts follow the same distribution as each training corpus.
+
+\input{tables/ch2_scaledreamer/corpus}
+
+\noindent\textbf{Baselines and Implementation Details.}
+We compare ASD against SDS~\cite{poole2022dreamfusion} ($\text{CFG}=100$), CSD~\cite{yu2023text} ($\text{CFG}=1$), VSD~\cite{wang2023prolificdreamer} ($\text{CFG}=7.5$), ATT3D~\cite{lorraine2023att3d} (replicated from its reported results), and MVDream's CFG-rescaled SDS variant (denoted SDS$^*$~\cite{shi2023mvdream,lin2024common}).
+Prompt-specific runs follow the Threestudio codebase~\cite{threestudio} on a single NVIDIA V100 GPU with NeRF volume rendering.
+Prompt-amortized generators are rendered via VolSDF~\cite{yariv2021volume} (64 coarse and 256 fine samples, fixed mean absolute deviation $30$) at $256\times256$ resolution for Hyper-iNGP and $64\times64$ resolution for 3DConv-net and Triplane-Transformer due to GPU memory constraints.
+Amortized training runs on 8 NVIDIA A6000 GPUs (batch size $1$ per GPU) for 50K, 100K, 50K, 200K, and 300K iterations on MG15, DF415, AT2520, DL17k, and CP100k, respectively.
+During 3D optimization, $T_{\mathrm{max}}$ anneals from $980$ to $500$ and $T_{\mathrm{min}}$ anneals linearly from $500$ to $20$, with $\eta = 0.1$ by default.
+
+\noindent\textbf{Evaluation Metrics.}
+For each test prompt, we render 120 surrounding views and compute two standard CLIP-based metrics~\cite{poole2022dreamfusion,lorraine2023att3d}: CLIP R-Precision (R@1), which measures top-1 prompt retrieval accuracy from rendered images, and average CLIP text--image cosine similarity (Sim).
+
+\subsection{Results with Stable Diffusion Prior}
+\label{ch2:sec:exp_sd}
+
+We evaluate ASD under the Stable Diffusion prior in three stages: first isolating prompt amortization on MG15, then increasing network depth and prompt diversity with 3DConv-net on DF415 and AT2520, and finally stress-testing scalability on 100K prompts in CP100k.
+
+\input{tables/ch2_scaledreamer/hyper-ingp}
+
+\noindent\textbf{Prompt-Specific (iNGP) vs.\ Prompt-Amortized (Hyper-iNGP) on MG15.}
+To isolate prompt amortization from architectural depth, we compare single-prompt iNGP against multi-prompt Hyper-iNGP on MG15.
+Both share the same hash-grid spatial encoding, differing only in whether the decoding layer weights depend on the text prompt.
+As shown in \cref{ch2:tab:hyper_ingp,ch2:fig:hyper_ingp}, all baseline distillation objectives lose performance when moving from prompt-specific to prompt-amortized training.
+In particular, SDS requires spectral normalization~\cite{miyato2018spectral} on Hyper-iNGP linear layers to prevent numerical explosion, and ATT3D's soft-shading plus SDS setup still produces distorted geometry (Sim $0.195$, R@1 $0.468$).
+CSD fails to develop complete geometry, as seen in the shrunken peacock in \cref{ch2:fig:hyper_ingp}, while VSD exhibits content drift and repetitive artifacts.
+In contrast, ASD achieves the strongest results in both settings, raising Hyper-iNGP similarity to $0.284$ with a $1.000$ R@1 while preserving crisp geometry and vivid appearance.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.76\textwidth]{ch2_scaledreamer/ScaleDreamer_Comparision_Hyper_v2.jpg}
+  \caption[Qualitative comparison on MG15 with iNGP and Hyper-iNGP.]{\textbf{Qualitative comparison on MG15 with iNGP and Hyper-iNGP.} We compare prompt-specific optimization (iNGP) and prompt-amortized training (Hyper-iNGP) across SDS, CSD, VSD, ATT3D, and ASD. ASD preserves complete geometry and fine appearance when moving to amortized generation.}
+  \label{ch2:fig:hyper_ingp}
+\end{figure}
+
+\input{tables/ch2_scaledreamer/3dconv}
+
+\noindent\textbf{Deep 3DConv-net Training on DF415 and AT2520.}
+Replacing the shallow Hyper-iNGP decoder with the deeper 3DConv-net makes the weaknesses of existing objectives even more pronounced (\cref{ch2:tab:3dconv,ch2:fig:3dconv}).
+Under SDS, training diverges within a few thousand iterations on every corpus, even with spectral normalization, because deep convolutional stacks are highly sensitive to SDS's large gradient spikes.
+CSD produces acceptable silhouettes on the template-constrained AT2520 corpus (Sim $0.279$, R@1 $0.037$), but consistently collapses into undersized, blurry shapes on the more diverse DF415 corpus (Sim $0.176$, R@1 $0.062$).
+VSD degrades severely on both corpora (R@1 $\leq 0.002$) and generates abnormal, prompt-irrelevant textures because fine-tuning the diffusion prior across hundreds or thousands of prompts damages its text--image alignment.
+By contrast, ASD trains 3DConv-net stably throughout, raising DF415 CLIP similarity to $0.237$ and R@1 to $0.276$ (more than $4.4\times$ higher than CSD) while also achieving the best scores on AT2520.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.94\textwidth]{ch2_scaledreamer/ScaleDreamer_comparison_3DConv.jpg}
+  \caption[Qualitative comparison on AT2520 and DF415 with 3DConv-net.]{\textbf{Qualitative comparison on AT2520 and DF415 with 3DConv-net.} We compare CSD, VSD, and ASD using 3DConv-net as the generator. SDS is omitted because it diverges numerically in early training iterations.}
+  \label{ch2:fig:3dconv}
+\end{figure}
+
+\noindent\textbf{Scaling to 100K Prompts (CP100k).}
+We next evaluate scalability on $100{,}000$ open-domain captions in CP100k using 3DConv-net (\cref{ch2:tab:3dconv,ch2:fig:scalability}).
+At this scale, CSD shrinks outputs into uniformly tiny shapes with low visual diversity across distinct prompts.
+VSD undergoes complete mode collapse (R@1 $= 0.000$), generating nearly identical corrupted patterns regardless of the input text, which mirrors the failure modes common in bi-level optimization~\cite{thanh2020catastrophic}.
+Because ASD keeps the pretrained 2D diffusion prior frozen, it remains stable across all 300K training iterations, synthesizing diverse, prompt-faithful 3D objects and outperforming both CSD and VSD on every metric.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.88\textwidth]{ch2_scaledreamer/ScalaDreamer_Scalability_Compare_v2.jpg}
+  \caption[Scalability comparison on the CP100k corpus with 3DConv-net.]{\textbf{Scalability comparison on the CP100k corpus with 3DConv-net.} Evaluated on $100{,}000$ training prompts, CSD shrinks geometry and VSD undergoes severe mode collapse, whereas ASD synthesizes diverse, prompt-aligned 3D objects.}
+  \label{ch2:fig:scalability}
+\end{figure}
+
+\subsection{Results with MVDream Prior and Comparison with Data-Driven Generators}
+\label{ch2:sec:exp_mvdream}
+
+We next verify whether ASD generalizes to a four-view camera-conditioned prior (MVDream~\cite{shi2023mvdream}) and a Transformer-based 3D generator, and compare our 3D-data-free synthesis with supervised data-driven 3D models.
+
+MVDream's official implementation adopts a modified SDS (SDS$^*$) with $\text{CFG}=50$ and CFG rescaling~\cite{lin2024common} to restrain large gradients.
+In prompt-specific optimization with iNGP (\cref{ch2:fig:mvdream_ingp}), SDS$^*$ often fills empty regions with grayish, overly thick geometry, whereas ASD produces cleaner silhouettes and richer colors.
+In prompt-amortized training of the 12-layer Triplane-Transformer on DL17k (\cref{ch2:tab:mvdream_ablation,ch2:fig:mvdream_triplane}), SDS$^*$ generates shrunken, coarse shapes (Sim $0.200$, R@1 $0.159$).
+By contrast, ASD with stochastic shift ($\eta = 0.1$) raises CLIP similarity to $0.219$ and nearly doubles R@1 to $0.294$, yielding well-proportioned, multi-view consistent human figures without floating artifacts.
+
+\input{tables/ch2_scaledreamer/mvdream-ablation}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch2_scaledreamer/ScaleDreamer_MVDream_compare.jpg}
+  \caption[Prompt-specific comparison between SDS$^*$ and ASD using MVDream and iNGP.]{\textbf{Prompt-specific comparison between SDS$^*$ and ASD using MVDream and iNGP.} Compared with MVDream's CFG-rescaled SDS (SDS$^*$), ASD yields cleaner surfaces and more natural colors.}
+  \label{ch2:fig:mvdream_ingp}
+\end{figure}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch2_scaledreamer/ScaleDreamer_MVDream_Triplane_compare.jpg}
+  \caption[Prompt-amortized comparison on DL17k using Triplane-Transformer and MVDream.]{\textbf{Prompt-amortized comparison on DL17k using Triplane-Transformer and MVDream.} We compare SDS$^*$ against deterministic, zero-shift, and stochastic ASD variants using Triplane-Transformer as the 3D generator.}
+  \label{ch2:fig:mvdream_triplane}
+\end{figure}
+
+\noindent\textbf{Comparison with Data-Driven 3D Generators.}
+To examine the trade-off between supervised 3D training and 3D-data-free distillation, we compare our DF415-trained 3DConv-net with open-sourced supervised 3D generators, namely LGM~\cite{tang2024lgm} and Shap-E~\cite{jun2023shap}, on creative prompts outside typical 3D training distributions (\cref{ch2:fig:datadriven}).
+When test prompts fall within the distribution of existing 3D datasets, supervised generators can achieve sharper geometry than unsupervised score distillation.
+Because they depend on finite paired 3D collections, however, they struggle to generalize to unusual or compositional concepts.
+In contrast, ASD inherits the broad semantic coverage of pretrained 2D diffusion priors without requiring any paired 3D ground truth.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch2_scaledreamer/ScaleDreamer_datadriven_comparison.jpg}
+  \caption[Qualitative comparison with supervised data-driven 3D generators.]{\textbf{Qualitative comparison with supervised data-driven 3D generators.} Visual comparison between our 3D-data-free ASD-trained generator and supervised models (LGM~\cite{tang2024lgm} and Shap-E~\cite{jun2023shap}) on creative text prompts.}
+  \label{ch2:fig:datadriven}
+\end{figure}
+
+\subsection{Ablation Study on the Timestep Shift}
+\label{ch2:sec:ablation}
+
+To verify that ASD's gains come from the stochastic timestep shift $\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$, we ablate its necessity, shift range, and stochasticity under Stable Diffusion (quantitatively on DF415 with 3DConv-net in \cref{ch2:tab:ablation_sd}, and qualitatively on MG15 and DF415 in \cref{ch2:fig:ablation_sd}) as well as on DL17k with MVDream (\cref{ch2:tab:mvdream_ablation,ch2:fig:mvdream_triplane}).
+
+\input{tables/ch2_scaledreamer/ablation-sd}
+
+\noindent\textbf{Necessity of the Timestep Shift ($\eta = 0$ vs.\ $\eta = 0.1$).}
+Removing the shift ($\eta = 0$) leaves the second score term unaligned with the rendered distribution.
+Under Stable Diffusion (\cref{ch2:fig:ablation_sd}), this leads to Janus and redundant-content artifacts, such as an extra eye on the frog, blocky distortions on the robot face, and tails on both the front and back of the peacock.
+Under MVDream (\cref{ch2:fig:mvdream_triplane}), it introduces floating artifacts around the subject.
+Enabling $\eta = 0.1$ improves both Sim and R@1 across both priors.
+
+\noindent\textbf{Magnitude of the Shift Range ($\eta = 0.2$ vs.\ $\eta = 0.1$).}
+Increasing the shift range to $\eta = 0.2$ pushes $t + \Delta t$ closer to $T_{\mathrm{max}}$, moving ASD toward SDS under $\text{CFG}=7.5$.
+In practice, a larger $\eta$ inflates geometry into oversized, overly rounded shapes (\eg, the larger frog and closer peacock views in \cref{ch2:fig:ablation_sd}) and lowers DF415 R@1 from $0.276$ to $0.237$.
+
+\noindent\textbf{Stochastic vs.\ Deterministic Shift.}
+Replacing random sampling with a fixed offset $\Delta t = \eta(t - T_{\mathrm{min}})$ assumes an identical error gap across all prompts and iterations.
+As shown in \cref{ch2:tab:ablation_sd,ch2:tab:mvdream_ablation}, deterministic shifting sharply reduces DF415 R@1 from $0.276$ to $0.178$ and DL17k R@1 from $0.294$ to $0.231$.
+Stochastic sampling over $[0, \eta(t - T_{\mathrm{min}})]$ accommodates prompt-dependent variation and consistently delivers the strongest results.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.92\textwidth]{ch2_scaledreamer/ScaleDreamer_ablation.jpg}
+  \caption[Qualitative ablation of the timestep shift strategy in ASD.]{\textbf{Qualitative ablation of the timestep shift strategy in ASD.} Results on MG15 (with Hyper-iNGP, top row) and DF415 (with 3DConv-net, middle and bottom rows) illustrate the effect of deterministic versus stochastic timestep shifts and the range parameter $\eta \in \{0, 0.1, 0.2\}$.}
+  \label{ch2:fig:ablation_sd}
+\end{figure}
+
+\section{Conclusion}
+\label{ch2:sec:conclusion}
+
+In this chapter, we proposed Asynchronous Score Distillation (ASD) to address the numerical divergence and mode-collapse barriers that prevented score distillation from scaling in prompt-amortized text-to-3D generation.
+By exploiting the monotonic decrease of diffusion noise prediction error at earlier timesteps, ASD replaced VSD's bi-level prior fine-tuning with a stochastic timestep shift on a strictly frozen 2D diffusion prior.
+Extensive experiments across Hyper-iNGP, 3DConv-net, and Triplane-Transformer with both Stable Diffusion and MVDream demonstrated that ASD stabilized deep 3D generator training and scaled cleanly to $100{,}000$ open-domain prompts without paired 3D ground truth.
+
+\noindent\textbf{Limitations.}
+Although ASD resolves the optimization bottleneck of 3D-data-free distillation, training feed-forward 3D generators from scratch still limits achievable visual fidelity and mesh quality.
+Learning open-category 3D appearance and geometry from random initialization requires hundreds of thousands of iterations, lags behind supervised generators on regular man-made shapes such as chairs or airplanes, and relies on low-resolution volumetric rendering rather than direct textured mesh synthesis.
+With ASD providing a stable distillation objective, Chapter~\ref{chap:prd} investigates how to adapt a pretrained text-to-image foundation model directly into an instant native 3D mesh generator without any 3D training data.

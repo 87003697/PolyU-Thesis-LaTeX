@@ -1,5 +1,30 @@
 \thesisfrontchapter{Abstract}
+\label{chap:abstract}
 
-% The 2026/27 RPg Student Handbook limits the abstract to 200--500 words.
-% Replace this example before submission.
-This thesis investigates a clearly defined research problem whose practical importance and unresolved scientific questions motivate the work. It begins by reviewing the relevant theoretical foundations and empirical evidence, identifying limitations in existing approaches and establishing the research questions addressed in the subsequent chapters. A reproducible methodology is then developed to examine these questions using appropriate data, experimental controls, evaluation measures, and statistical analyses. The proposed approach is compared with established baselines under consistent conditions, while additional experiments examine robustness, sensitivity to design choices, and the influence of the principal assumptions. The results demonstrate how the selected methodology addresses the stated research objectives and clarify the circumstances in which its advantages and limitations become most apparent. The discussion relates the findings to prior research, considers alternative explanations, and distinguishes conclusions supported directly by evidence from interpretations that require further validation. Particular attention is given to reproducibility, uncertainty, generalisability, ethical considerations, and the practical implications of the work. Taken together, the studies provide a coherent contribution to the field and establish a foundation for subsequent investigation. Future research should extend the evaluation to additional settings, test the approach using independent evidence, and examine how the identified limitations can be mitigated. Replace this anonymous example with a self-contained summary of the completed thesis, including its actual problem, methods, principal quantitative findings, conclusions, and significance.
+Three-dimensional (3D) content generation aims to produce assets that are efficient to create, high in visual fidelity, and editable in structure.
+Achieving these goals remains challenging because 3D training data are far scarcer than 2D image collections, and raw triangle meshes conceal how shapes are constructed.
+This thesis leverages pretrained foundation models to overcome both barriers along a progression from image diffusion distillation to coding agents.
+
+In Chapter~2, we propose \mbox{ScaleDreamer} to train fast feed-forward text-to-3D generators without paired 3D data by distilling pretrained text-to-image diffusion models across prompts.
+Because existing score distillation objectives become unstable or lose prompt comprehension at scale, we introduce Asynchronous Score Distillation (ASD).
+By keeping the pretrained text-to-image prior frozen and shifting evaluation to an earlier random timestep, ASD reduces noise prediction error without alternating updates and stabilizes large-scale training.
+
+In Chapter~3, since training a text-to-3D generator from scratch as in Chapter~2 remains challenging, we instead initialize the 3D generator from a pretrained text-to-image diffusion model.
+To train this initialized generator without 3D ground truth, we build on Chapter~2 and design a dedicated 3D-data-free paradigm, Progressive Rendering Distillation (PRD), forming TriplaneTurbo.
+PRD adapts it into a few-step text-to-mesh generator by decoding intermediate steps into 3D representations and supervising rendered views with diffusion priors via ASD.
+
+In Chapter~4, we address the post-training problem of mainstream native image-to-3D generators, whose surface detail and visual realism still trail 2D priors on imaginative or stylized references.
+To provide fine-grained guidance without paired 3D data, we propose OREO, an online post-training paradigm driven by a pretrained 2D image editing prior.
+Refining rendered views while preserving pose and structure, this editing prior turns the contrast between refined and original views into latent-space supervision that elevates visual fidelity.
+
+In Chapter~5, because neural generators still output unstructured triangle meshes, we shift to coding agents and propose \revmesh to lift general meshes into modular, editable programs.
+Existing agents struggle because guessing continuous dimensions via discrete tokens confounds minor numeric offsets with topological flaws.
+\revmesh decouples continuous parameter calibration from discrete structural synthesis, calibrating source-code literals directly with analytic 3D surface gradients without watertight repair.
+Freed from number tuning, the agent focuses on structural revisions guided by remaining residuals.
+
+Together, this thesis establishes two complementary roles for foundation models in 3D creation.
+Image diffusion priors supervise, initialize, and post-train 3D generators to overcome 3D data scarcity, advancing speed and realism.
+In parallel, coding agents grounded in differentiable geometry lift unstructured meshes into editable programs for practical 3D authoring.
+
+\vspace{0.5cm}
+\noindent\textbf{Keywords:} 3D content generation, foundation models, diffusion distillation, post-training alignment, coding agents, procedural 3D modeling

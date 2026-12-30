@@ -1,0 +1,16 @@
+\begin{table}[tb]
+  \centering
+  \small
+  \caption[Ablation on the core components of Reinforced Editing.]{\textbf{Ablation on the core components of Reinforced Editing.} Evaluated on the Conceptual Design Dataset, $\Delta$CLIP and $\Delta$DINO measure the change in similarity to $x^{\texttt{ref}}$ relative to the unedited source rendering $x^{\texttt{src}}$.}
+  \label{ch4:tab:re_components}
+  \setlength{\tabcolsep}{10pt}
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    \textbf{Variant} & \textbf{$\Delta$CLIP Sim.\ $\uparrow$} & \textbf{$\Delta$DINO Sim.\ $\uparrow$} \\
+    \midrule
+    \textbf{Full Reinforced Editing (Ours)} & \best{+0.0379} & \best{+0.0299} \\
+    w/o Source Branch & $-0.0523$ & $-0.0497$ \\
+    w/o Dynamic Noise Update & $-0.0001$ & $+0.0089$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}

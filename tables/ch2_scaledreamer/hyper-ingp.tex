@@ -1,0 +1,21 @@
+\begin{table}[htbp]
+  \centering
+  \caption[Quantitative comparison on MG15 using iNGP and Hyper-iNGP.]{\textbf{Quantitative comparison on MG15 using iNGP and Hyper-iNGP.} We evaluate prompt-specific synthesis (with iNGP) and prompt-amortized synthesis (with Hyper-iNGP). The asterisk ($^*$) indicates soft-shading rendering as reported in ATT3D~\cite{lorraine2023att3d}.}
+  \label{ch2:tab:hyper_ingp}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}llcc@{\hspace{10pt}}lcc@{}}
+    \toprule
+    \multirow{2}{*}{\textbf{Reference}} & \multicolumn{3}{c}{\textbf{Prompt-Specific}} & \multicolumn{3}{c}{\textbf{Prompt-Amortized}} \\
+    \cmidrule(lr){2-4} \cmidrule(l){5-7}
+    & Method & Sim $\uparrow$ & R@1 $\uparrow$ & Method & Sim $\uparrow$ & R@1 $\uparrow$ \\
+    \midrule
+    ATT3D~\cite{lorraine2023att3d} & -- & -- & -- & Hyper-iNGP$^*$ + SDS & 0.195 & 0.468 \\
+    \midrule
+    DreamFusion~\cite{poole2022dreamfusion} & iNGP + SDS & 0.288 & \best{1.000} & Hyper-iNGP + SDS & 0.257 & 0.918 \\
+    CSD~\cite{yu2023text} & iNGP + CSD & 0.280 & 0.936 & Hyper-iNGP + CSD & 0.264 & 0.972 \\
+    ProlificDreamer~\cite{wang2023prolificdreamer} & iNGP + VSD & 0.276 & 0.932 & Hyper-iNGP + VSD & 0.259 & 0.987 \\
+    \textbf{ScaleDreamer (Ours)} & \textbf{iNGP + ASD} & \best{0.289} & \best{1.000} & \textbf{Hyper-iNGP + ASD} & \best{0.284} & \best{1.000} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

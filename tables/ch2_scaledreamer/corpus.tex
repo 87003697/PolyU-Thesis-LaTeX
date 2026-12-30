@@ -1,0 +1,18 @@
+\begin{table}[tb]
+  \centering
+  \caption[Overview of text prompt corpora evaluated in Chapter~\ref{chap:scaledreamer}.]{\textbf{Overview of text prompt corpora evaluated in Chapter~\ref{chap:scaledreamer}.} The five corpora span from 15 diverse benchmark prompts to 100{,}000 open-domain captions.}
+  \label{ch2:tab:corpus}
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}lllrr@{}}
+    \toprule
+    \textbf{Corpus} & \textbf{Source} & \textbf{Prompt Diversity} & \textbf{Train Size} & \textbf{Test Size} \\
+    \midrule
+    MG15 & Magic3D~\cite{lin2023magic3d} & High (open-domain) & 15 & 15 \\
+    DF415 & DreamFusion~\cite{poole2022dreamfusion} & High (open-domain) & 415 & 415 \\
+    AT2520 & ATT3D~\cite{lorraine2023att3d} & Moderate (compositional) & 2{,}520 & 2{,}520 \\
+    DL17k & Instant3D~\cite{li2023instant3d} & Moderate (compositional) & 17{,}241 & 200 \\
+    CP100k & Cap3D~\cite{luo2024scalable} & High (open-domain) & 100{,}000 & 1{,}000 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

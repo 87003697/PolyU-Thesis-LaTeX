@@ -1,0 +1,21 @@
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \caption[Quantitative comparison of 2D editing feedback sources in OREO.]{\textbf{Quantitative comparison of 2D editing feedback sources.} Evaluated on the Conceptual Design Dataset (averaged across 5 azimuths), we report CLIP and DINO similarity to $x^{\texttt{ref}}$ for fidelity enhancement, similarity to $x^{\texttt{src}}$ for content preservation, and Mask IoU for viewpoint consistency.}
+  \label{ch4:tab:feedback}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    \multirow{2}{*}{\textbf{Method}} & \multicolumn{2}{c}{\textbf{w.r.t.\ $x^{\texttt{ref}}$ (Fidelity)}} & \multicolumn{2}{c}{\textbf{w.r.t.\ $x^{\texttt{src}}$ (Preservation)}} & \multirow{2}{*}{\makecell{\textbf{Mask}\\\textbf{IoU $\uparrow$}}} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+    & CLIP Sim.\ $\uparrow$ & DINO Sim.\ $\uparrow$ & CLIP $\uparrow$ & DINO $\uparrow$ & \\
+    \midrule
+    Unedited ($x^{\texttt{src}}$) & 0.7613 & 0.7915 & N/A & N/A & N/A \\
+    \midrule
+    NanoBanana Pro & \best{0.8803} & \best{0.9001} & 0.8199 & 0.8404 & 0.6830 \\
+    \makecell[l]{Qwen-Image-Edit\\(Orig.)~\cite{wu2025qwen}} & 0.7753 & 0.8269 & 0.7882 & 0.8084 & 0.6374 \\
+    \midrule
+    \makecell[l]{\textbf{Reinforced Editing}\\\textbf{(Ours)}} & \scoredelta{0.7992}{+0.0379} & \scoredelta{0.8214}{+0.0299} & \best{0.8833} & \best{0.9099} & \best{0.9520} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

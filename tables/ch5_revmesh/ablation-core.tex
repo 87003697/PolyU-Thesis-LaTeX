@@ -1,0 +1,38 @@
+\begin{table}[tb]
+  \centering
+  \footnotesize
+  \caption[Core pillar ablation and calibration objective comparison in DiffRevMesh.]{\textbf{Core pillar ablation and calibration objective comparison in \revmesh.} (a) Ablation of continuous literal fitting and the semantic evolution harness on Scenario-3D under identical backbone and target-mesh access. (b) Comparison of 25-step continuous calibration objectives from identical initial programs across all 124 Scenario-3D objects.}
+  \label{ch5:tab:ablation_core_obj}
+  \begin{subtable}[t]{0.50\textwidth}
+    \centering
+    \caption{Core pillars on Scenario-3D.}
+    \label{ch5:tab:ablation_core}
+    \setlength{\tabcolsep}{2.6pt}
+    \begin{tabular}{@{}lcccc@{}}
+      \toprule
+      \textbf{Variant} & Surf.$\uparrow$ & CD$\downarrow$ & F@1$\uparrow$ & SSIM$\uparrow$ \\
+      \midrule
+      \textbf{\revmesh} & \best{0.688} & \best{0.305} & \best{0.936} & \best{0.535} \\
+      w/o Fitting & 0.583 & 0.494 & 0.857 & 0.480 \\
+      w/o Harness & 0.536 & 0.604 & 0.839 & 0.421 \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}%
+  \hfill
+  \begin{subtable}[t]{0.48\textwidth}
+    \centering
+    \caption{25-step calibration objective.}
+    \label{ch5:tab:ablation_obj}
+    \setlength{\tabcolsep}{2.8pt}
+    \begin{tabular}{@{}lccc@{}}
+      \toprule
+      \textbf{Objective} & Surf.$\uparrow$ & CD$\downarrow$ & F@1$\uparrow$ \\
+      \midrule
+      Uncalibrated start & 0.450 & 0.781 & 0.751 \\
+      Squared Chamfer & 0.549 & 0.487 & 0.874 \\
+      Volumetric $1 - \mathrm{IoU}$ & 0.557 & 0.536 & 0.858 \\
+      \textbf{Unsigned surf.\ dist.} & \best{0.580} & \best{0.480} & \best{0.879} \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+\end{table}

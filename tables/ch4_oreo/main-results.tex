@@ -1,0 +1,18 @@
+\begin{table}[tb]
+  \centering
+  \footnotesize
+  \caption[Main 3D generation quantitative comparison and human preference study for OREO.]{\textbf{Main 3D generation comparison and human preference study.} We evaluate fidelity on the held-out Conceptual Design Dataset (OOD references) and Google Scanned Objects (GSO, in-distribution), together with blinded human preference ratios (20 evaluators across all 100 Conceptual Design test references).}
+  \label{ch4:tab:main_results}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    \multirow{2}{*}{\textbf{Method}} & \multicolumn{2}{c}{\textbf{Conceptual Design (100)}} & \multicolumn{2}{c}{\textbf{GSO (In-Dist.)}} & \multirow{2}{*}{\textbf{User Pref.\ $\uparrow$}} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+    & CLIP Sim.\ $\uparrow$ & DINO Sim.\ $\uparrow$ & CLIP Sim.\ $\uparrow$ & DINO Sim.\ $\uparrow$ & \\
+    \midrule
+    Pretrained Trellis~\cite{xiang2025structured} & 0.7613 & 0.7916 & 0.7722 & 0.7022 & 29\% \\
+    Photo3D & 0.7380 & 0.7837 & 0.7512 & 0.7034 & 33\% \\
+    \textbf{OREO (Ours)} & \best{0.7834} & \best{0.8065} & \best{0.7764} & \best{0.7069} & \best{38\%} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

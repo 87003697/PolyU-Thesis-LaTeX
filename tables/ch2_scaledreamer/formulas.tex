@@ -1,0 +1,17 @@
+\begin{table}[tb]
+  \centering
+  \caption[Formulations of representative score distillation methods.]{\textbf{Formulations of representative score distillation methods.} We compare gradient formulations with respect to rendered images $\boldsymbol{x} = g(\theta, \pi)$. ASD replaces ground-truth noise or fine-tuned score networks with an asynchronous earlier timestep $t + \Delta t$ on the frozen 2D diffusion prior.}
+  \label{ch2:tab:formulas}
+  \small
+  \setlength{\tabcolsep}{7pt}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \textbf{Method} & \textbf{Gradient $\nabla_{\boldsymbol{x}} \mathcal{L}(\boldsymbol{x}, y)$} \\
+    \midrule
+    SDS~\cite{poole2022dreamfusion} & $\mathbb{E}_{t, \boldsymbol{\epsilon}}\!\left[\omega(t)\left(\boldsymbol{\epsilon}_{\phi}(\boldsymbol{x}_t; t, y^{\pi}) - \boldsymbol{\epsilon}\right)\right]$ \\
+    CSD~\cite{yu2023text} & $\mathbb{E}_{t, \boldsymbol{\epsilon}}\!\left[\omega(t)\left(\boldsymbol{\epsilon}_{\phi}(\boldsymbol{x}_t; t, y^{\pi}) - \boldsymbol{\epsilon}_{\phi}(\boldsymbol{x}_{t}; t)\right)\right]$ \\
+    VSD~\cite{wang2023prolificdreamer} & $\mathbb{E}_{t, \boldsymbol{\epsilon}}\!\left[\omega(t)\left(\boldsymbol{\epsilon}_{\phi}(\boldsymbol{x}_t; t, y^{\pi}) - \boldsymbol{\epsilon}_{\phi'}(\boldsymbol{x}_t; t, \pi, y)\right)\right]$ \\
+    \textbf{ASD (Ours)} & $\mathbb{E}_{t, \boldsymbol{\epsilon}, \Delta t}\!\left[\omega(t)\left(\boldsymbol{\epsilon}_{\phi}(\boldsymbol{x}_t; t, y^{\pi}) - \boldsymbol{\epsilon}_{\phi}(\boldsymbol{x}_{t+\Delta t}; t+\Delta t, y^{\pi})\right)\right]$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}

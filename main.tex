@@ -1,7 +1,7 @@
 % Quick settings:
-% - use `onehalf` for 1.5 line spacing or `double` for 2.0;
-% - use `redaccent` (default) or `blackaccent` for black hyperlinks.
-\documentclass[onehalf,redaccent]{polyu-thesis}
+% - use `double` for 2.0 line spacing (matching Lingchen's PolyU 2026/27 thesis) or `onehalf` for 1.5;
+% - use `blackaccent` for classic black text/links or `redaccent` for PolyU red.
+\documentclass[double,blackaccent]{polyu-thesis}
 
 % Thesis metadata and optional sections.
 \input{metadata}
@@ -56,16 +56,28 @@
 
 % Main matter uses Arabic page numbers.
 \thesismainmatter
+% Use concise single-line running heads without shortening titles in the contents.
+\renewcommand{\chaptermark}[1]{%
+  \markboth{\chaptername~\thechapter.\ \ifcase\value{chapter}#1\or
+    Introduction\or
+    ScaleDreamer: Scalable Text-to-3D Synthesis\or
+    Progressive Rendering Distillation\or
+    OREO: Fidelity Alignment in 3D Generation\or
+    DiffRevMesh: Proceduralizing General Meshes\or
+    Conclusion and Future Work\else #1\fi}{}}
 \input{chapters/01-introduction}
-\input{chapters/02-literature-review}
-\input{chapters/study-1/main}
-\input{chapters/04-conclusions}
-
-% PolyU's prescribed order places appendices before references.
-\appendix
-\input{appendices/appendix-a}
+\input{chapters/02-scaledreamer}
+\input{chapters/03-prd}
+\input{chapters/04-oreo}
+\input{chapters/05-revmesh}
+\input{chapters/06-conclusion}
 
 \clearpage
+\begingroup
+\setstretch{1.5}
+\setlength{\bibitemsep}{7pt}
+\setlength{\emergencystretch}{4em}
 \printbibliography[heading=bibintoc,title={References}]
+\endgroup
 
 \end{document}

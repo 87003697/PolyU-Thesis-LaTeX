@@ -1,0 +1,367 @@
+\chapter{OREO: Fidelity Alignment in 3D Generation via On-the-fly Rendering-Editing Optimization}
+\label{chap:oreo}
+
+Chapters~\ref{chap:scaledreamer} and~\ref{chap:prd} harnessed image diffusion priors via implicit score distillation to train and adapt feed-forward text-to-3D generators without paired 3D data.
+Concurrently, large-scale native 3D latent generators pretrained on curated 3D asset collections, such as Trellis and the Hunyuan3D series, have achieved reliable geometric synthesis for single-image-to-3D generation.
+On imaginative, stylized, or out-of-distribution (OOD) concept-design references, however, these models still exhibit a noticeable visual fidelity gap compared with billion-scale 2D diffusion editors.
+Directly post-training such pretrained 3D flow backbones with implicit single-step score distillation (\eg, DMD) or pixel-space regression through differentiable rendering fails due to high directional variance or severe gradient attenuation.
+In this chapter, we introduce OREO (On-the-fly Rendering-Editing Optimization) to transfer fine-grained visual knowledge from a pretrained 2D image editing model into a pretrained 3D generator without paired 3D ground truth.
+OREO closes an online \emph{Render--Edit--Optimize} loop built on two coupled mechanisms: Reinforced Editing, an inversion-free flow-matching editor that upgrades rendered views into high-fidelity pseudo ground truths while preserving camera pose and silhouette, and Contrastive Distillation, which lifts edited and unedited views into positive and negative anchors in the frozen pretrained 3D generator's latent space.
+Experiments on Trellis demonstrate consistent fidelity gains on our curated Conceptual Design Dataset in both automatic metrics and a blinded human preference study, while preserving in-distribution performance on Google Scanned Objects (GSO).
+
+\section{Introduction}
+\label{ch4:sec:intro}
+
+Native 3D latent generators, including Trellis~\cite{xiang2025structured}, TripoSG~\cite{li2025triposg}, and the Hunyuan3D family~\cite{yang2024hunyuan3d,zhao2025hunyuan3d,hunyuan3d2025hunyuan3d,lai2025hunyuan3d2_5}, have turned single-image-to-3D generation into a fast feed-forward workflow.
+Pretrained on curated 3D repositories such as Objaverse~\cite{deitke2023objaverse}, these models recover clean global silhouettes and plausible topology on everyday objects.
+When applied to imaginative creative production, such as character concept design, stylized props, and fantasy architecture, their rendered views still show blurred micro-textures, muted surface shading, and inconsistent back-view appearances.
+The root cause reflects the 3D data scarcity running throughout this thesis: synthetic 3D training sets cannot match the breadth of lighting, materials, and visual nuance captured by billion-scale 2D diffusion and image-editing models~\cite{wu2025qwen}.
+
+Improving a pretrained 3D generator's OOD visual fidelity through post-training requires overcoming two coupled obstacles.
+First, collecting paired high-fidelity 3D ground truths for diverse concept-design images is prohibitively expensive, so corrective supervision must come from pretrained 2D priors on the fly.
+Yet as we verify in \cref{ch4:sec:exp_feedback}, off-the-shelf 2D image editors~\cite{wu2025qwen} readily inject sharp textures while violating 3D pose constraints.
+They often snap side-view renderings back toward the frontal reference pose, distort limb articulation, or alter foreground silhouettes, which corrupts multi-view consistency if used for 3D supervision.
+Second, even given a pose-locked, high-fidelity target view $x^{\texttt{tgt}}$, propagating that 2D gain into a latent 3D flow-matching backbone is challenging.
+Backpropagating pixel-space MSE through a deep 3D decoder and differentiable renderer severely attenuates gradients.
+Conversely, replacing explicit multi-step edited targets with implicit single-step score distillation (\eg, DMD~\cite{yin2024onestep}) introduces excessive directional variance that collapses strong pretrained 3D models.
+
+To resolve both obstacles jointly, we propose OREO (\cref{ch4:fig:pipeline}), an online post-training framework built around a closed \emph{Render--Edit--Optimize} loop.
+On the 2D feedback side, we introduce \textbf{Reinforced Editing (RE)}, which adapts inversion-free flow-matching editing~\cite{couairon2024flowedit} to lift a rendered source view $x^{\texttt{src}}$ toward the realism and identity cues of the reference image $x^{\texttt{ref}}$ without altering camera perspective or geometry.
+By pairing a reference-conditioned target velocity branch with an unconditional source velocity branch and dynamically steering the shared noise vector along the classifier-free guidance direction, RE synthesizes sharp, pose-locked pseudo ground truths $x^{\texttt{tgt}}$ on the fly.
+On the 3D optimization side, we introduce \textbf{Contrastive Distillation}, which avoids differentiable-rendering gradient attenuation by lifting supervision directly into the 3D latent space.
+Treating the student generator's on-policy single-step prediction $\hat{z}_0$ as an anchor, OREO queries the frozen pretrained 3D velocity network under $x^{\texttt{tgt}}$ and $x^{\texttt{src}}$ to form detached positive ($z_0^+$) and negative ($z_0^-$) latent targets.
+It pulls $\hat{z}_0$ toward $z_0^+$ while repelling it from $z_0^-$, paired with a velocity-field regularizer that safeguards pretrained geometry.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth]{ch4_oreo/oreo_pipeline.png}
+  \caption[Overview of the OREO on-the-fly rendering--editing optimization framework.]{\textbf{Overview of the OREO framework.} In each iteration, the training 3D generator performs an on-policy ODE rollout and renders a source view $x^{\texttt{src}}$ at a sampled camera pose. Reinforced Editing transforms $x^{\texttt{src}}$ into a structure-preserving, high-fidelity pseudo ground truth $x^{\texttt{tgt}}$, and Contrastive Distillation lifts $(x^{\texttt{src}}, x^{\texttt{tgt}})$ into negative and positive latent-space anchors via the frozen pretrained generator to supervise the student generator.}
+  \label{ch4:fig:pipeline}
+\end{figure}
+
+In summary, the main contributions of this chapter are threefold:
+\begin{itemize}
+  \item We propose OREO, an online fidelity-alignment framework that enhances the visual realism of pretrained feed-forward 3D generators using 2D diffusion editing priors without paired 3D ground truth.
+  \item We design Reinforced Editing for structure-preserving on-the-fly pseudo-GT synthesis and Contrastive Distillation for stable latent-space post-training, validating every component through systematic 2D and 3D ablations.
+  \item We curate a $2{,}396$-image Conceptual Design Dataset covering imaginative reference domains, and show that OREO achieves consistent quantitative, qualitative, and human-preference gains over Pretrained Trellis and Photo3D while preserving in-distribution performance on GSO.
+\end{itemize}
+
+\section{Related Work}
+\label{ch4:sec:related}
+
+We position OREO relative to three adjacent lines of research: feed-forward 3D generation, structure-preserving 2D image editing, and prior uses of 2D diffusion priors in 3D editing versus generator alignment.
+
+\noindent\textbf{Feed-Forward 3D Generation and Post-Training.}
+Modern latent 3D generators such as Trellis~\cite{xiang2025structured}, Hunyuan3D~\cite{zhao2025hunyuan3d,lai2025hunyuan3d2_5}, Hi3DGen~\cite{ye2025hi3dgen}, and TripoSG~\cite{li2025triposg} synthesize structured 3D representations in seconds via flow matching or diffusion.
+Because training relies heavily on synthetic repositories such as Objaverse~\cite{deitke2023objaverse}, their appearance priors remain limited in fine texture detail and OOD realism.
+OREO directly post-trains such feed-forward 3D backbones by transferring visual priors from a frozen 2D editing foundation model within an online alignment loop.
+
+\noindent\textbf{Structure-Preserving 2D Image Editing.}
+Supervising a 3D generator from 2D views requires edits that improve local texture detail while strictly keeping camera viewpoint and foreground silhouette intact.
+Supervised instruction editors~\cite{brooks2023instructpix2pix,zhang2023magicbrush,sheynin2023emu,zhao2024ultraedit,wu2025qwen} produce crisp visual textures but frequently drift in pose or framing.
+Training-free inversion-based editors~\cite{hertz2022prompt,mokady2023null} accumulate reconstruction error during forward noise inversion.
+Recent inversion-free flow-matching approaches such as FlowEdit~\cite{couairon2024flowedit} and RF-Inversion~\cite{zhang2024rfinversion} avoid inversion by coupling source and target ODE trajectories.
+Our Reinforced Editing builds on this family and adapts it to novel-view fidelity enhancement through an unconditional source anchor and dynamic noise updates~\cite{xie2026dnaedit}.
+
+\noindent\textbf{2D Priors for 3D Editing vs.\ Generator Alignment.}
+Prior approaches for injecting 2D diffusion priors into 3D fall into two camps.
+Instance-level 3D editing methods, including Instruct-NeRF2NeRF~\cite{haque2023instruct}, DreamEditor~\cite{zhuang2023dreameditor}, GaussianEditor~\cite{wang2024gaussianeditor}, and feed-forward multi-view editors such as Omni-3DEdit~\cite{chen2026omni}, modify individual scenes at test time rather than amortizing visual realism into a generalizable 3D generator.
+Conversely, score-distillation frameworks, including DreamFusion~\cite{poole2022dreamfusion}, ProlificDreamer~\cite{wang2023prolificdreamer}, our ScaleDreamer (Chapter~\ref{chap:scaledreamer})~\cite{ma2024scaledreamer}, PRD (Chapter~\ref{chap:prd})~\cite{ma2025progressive}, and DMD~\cite{yin2024onestep}, rely on implicit score-gradient supervision.
+While implicit score distillation works well when training or adapting generators without 3D data, our ablations show that single-step implicit score gradients (DMD) are too noisy to post-train a strong pretrained image-to-3D flow model.
+OREO instead pairs explicit multi-step pseudo-GTs with latent contrastive supervision for stable, targeted fidelity alignment.
+
+\section{Method}
+\label{ch4:sec:method}
+
+We organize OREO into three parts: problem formulation and flow-matching preliminaries (\cref{ch4:sec:prelim}), pose-locked pseudo-GT synthesis via Reinforced Editing (\cref{ch4:sec:re}), and attenuation-free latent-space updates via Contrastive Distillation (\cref{ch4:sec:contrastive}).
+
+\subsection{Problem Formulation and Preliminaries}
+\label{ch4:sec:prelim}
+
+\noindent\textbf{Problem Formulation.}
+Given a single reference image $x^{\texttt{ref}}$, a 3D latent generator $G_\theta$ paired with a frozen 3D decoder $\mathcal{D}$ produces a 3D asset $\mathcal{A} = \mathcal{D}(G_\theta(x^{\texttt{ref}}))$.
+A renderer $\mathcal{P}$ projects $\mathcal{A}$ under camera pose $\pi$ into a 2D source view $x^{\texttt{src}} = \mathcal{P}(\mathcal{A}, \pi)$.
+In OREO's post-training loop, a frozen pretrained 2D editor $\mathcal{E}_\phi$ upgrades $x^{\texttt{src}}$ into a higher-fidelity, pose-aligned pseudo ground truth $x^{\texttt{tgt}} = \mathcal{E}_\phi(x^{\texttt{src}}, x^{\texttt{ref}})$.
+We seek updated generator parameters $\theta^*$ minimizing the alignment discrepancy across references and viewpoints:
+\begin{equation}
+  \theta^* = \arg\min_\theta \; \mathbb{E}_{x^{\texttt{ref}}, \pi}\!\left[\mathcal{L}(x^{\texttt{src}}, x^{\texttt{tgt}})\right],
+  \label{ch4:eq:task}
+\end{equation}
+where $\mathcal{L}$ is realized in 3D latent space through Contrastive Distillation (\cref{ch4:sec:contrastive}).
+
+\noindent\textbf{Flow Matching and Notation.}
+Flow Matching~\cite{lipman2022flow} models generation as an ordinary differential equation (ODE) transporting Gaussian noise ($t=1$) to clean data ($t=0$):
+\begin{equation}
+  \mathrm{d}x_t = v(x_t; t, c)\,\mathrm{d}t, \quad t \in [1, 0],
+  \label{ch4:eq:fm_ode}
+\end{equation}
+with classifier-free guidance (CFG)~\cite{ho2021classifier} at scale $w$:
+\begin{equation}
+  v^{w}(x_t; t, c) = v(x_t; t, \emptyset) + w \cdot \!\left(v(x_t; t, c) - v(x_t; t, \emptyset)\right).
+  \label{ch4:eq:cfg}
+\end{equation}
+From any intermediate noisy state $x_t$, the linear flow path yields a closed-form single-step estimate of the clean sample:
+\begin{equation}
+  \hat{x}_0 = x_t - t \cdot v(x_t; t, c).
+  \label{ch4:eq:single_step}
+\end{equation}
+Throughout this chapter, we reserve $(z, \theta)$ for the 3D latent generator ($v_\theta$ trainable, $v_{\theta_{\mathrm{pre}}}$ frozen pretrained weights, and $G_\theta$ full ODE rollout) and $(x, \phi)$ for the 2D flow-matching editor ($v_\phi$ and multi-step editing operator $\mathcal{E}_\phi$).
+
+\noindent\textbf{Inversion-Free FlowEdit.}
+FlowEdit~\cite{couairon2024flowedit} edits an image $x^{\texttt{src}}$ from condition $c^{\texttt{src}}$ to $c^{\texttt{tgt}}$ without noisy inversion by coupling a source branch and a target branch along the last $N_e$ steps of an $N$-step ODE schedule:
+\begin{equation}
+  x_t^{\texttt{src}} = (1 - t)x^{\texttt{src}} + t\epsilon, \qquad
+  x_t^{\texttt{tgt}} = x^{\texttt{edit}} + (x_t^{\texttt{src}} - x^{\texttt{src}}), \qquad
+  \epsilon \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I}),
+  \label{ch4:eq:flowedit_states}
+\end{equation}
+updating $x^{\texttt{edit}} \leftarrow x^{\texttt{edit}} - \Delta t \cdot \tilde{v}$ with the differential velocity $\tilde{v} = v^{\texttt{tgt}}(x_t^{\texttt{tgt}}; t, c^{\texttt{tgt}}) - v^{\texttt{src}}(x_t^{\texttt{src}}; t, c^{\texttt{src}})$.
+While FlowEdit avoids inversion drift in standard text-guided editing, adapting it to novel-view 3D rendering enhancement requires two key modifications, which we present next.
+
+\subsection{Constructing On-the-fly Pseudo-GTs via Reinforced Editing}
+\label{ch4:sec:re}
+
+Applying vanilla FlowEdit directly to upgrade a rendered 3D view $x^{\texttt{src}}$ toward a reference image $x^{\texttt{ref}}$ encounters two domain-specific hurdles.
+First, unlike standard text-to-text image editing, our rendered view $x^{\texttt{src}}$ has no independent source condition $c^{\texttt{src}}$ separate from the target reference $x^{\texttt{ref}}$.
+Our goal is to sharpen the realism and local detail of $x^{\texttt{src}}$ so that it appears as a faithful novel view of $x^{\texttt{ref}}$ while strictly preserving the geometry and viewpoint of $x^{\texttt{src}}$.
+We therefore steer the target branch toward $c^{\texttt{ref}}$ (encoding both $x^{\texttt{ref}}$ and a concise viewpoint-change prompt, ``\textit{Rotate the camera. White background.}'') and replace the source branch with an unconditional velocity prediction:
+\begin{equation}
+  \tilde{v} = v_\phi^{w}(x_t^{\texttt{tgt}}; t, c^{\texttt{ref}}) - v_\phi(x_t^{\texttt{src}}; t, \emptyset).
+  \label{ch4:eq:re_vel}
+\end{equation}
+Subtracting $v_\phi(x_t^{\texttt{src}}; t, \emptyset)$ anchors the integration trajectory to the exact layout and pose of $x^{\texttt{src}}$, preventing progressive structural drift and color oversaturation.
+
+\noindent\textbf{Dynamic CFG-Guided Noise Update.}
+Second, because the shared noise vector $\epsilon$ in \cref{ch4:eq:flowedit_states} is randomly sampled at initialization, its unaligned stochasticity dilutes the conditional enhancement signal in \cref{ch4:eq:re_vel}~\cite{xie2026dnaedit}.
+To amplify appearance refinement without breaking structural alignment, we update $\epsilon$ dynamically after each Euler step along the conditional CFG direction scaled by $(1 - t)$:
+\begin{equation}
+  \epsilon \leftarrow \epsilon - \!\left(v_\phi(x_t^{\texttt{tgt}}; t, c^{\texttt{ref}}) - v_\phi(x_t^{\texttt{tgt}}; t, \emptyset)\right) \cdot (1 - t).
+  \label{ch4:eq:re_noise}
+\end{equation}
+This noise alignment sharpens fine local textures (\eg, eyes, feather markings, and mechanical seams) while keeping global silhouettes locked.
+\Cref{ch4:alg:re} summarizes the complete Reinforced Editing procedure that supplies pose-aligned pseudo-GTs $x^{\texttt{tgt}}$ for 3D optimization.
+
+\begin{algorithm}[tb]
+  \caption{Reinforced Editing (RE)}
+  \label{ch4:alg:re}
+  \begin{algorithmic}[1]
+    \Require Rendered view $x^{\texttt{src}}$, reference condition $c^{\texttt{ref}}$, frozen 2D editor velocity $v_\phi$, guidance scale $w$, editing steps $N_e$, total steps $N$
+    \Ensure Structure-preserving high-fidelity pseudo-GT $x^{\texttt{tgt}}$
+    \State Initialize $x^{\texttt{edit}} \leftarrow x^{\texttt{src}}$ and sample $\epsilon \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$
+    \State Select $\{t_i\}_{i=0}^{N_e}$ as the final $N_e$ steps from the $N$-step flow schedule
+    \For{$i = 0$ to $N_e - 1$}
+      \State $t \leftarrow t_i$, $\Delta t \leftarrow t_{i+1} - t_i$
+      \State $x_t^{\texttt{src}} \leftarrow (1 - t)x^{\texttt{src}} + t\epsilon$
+      \State $x_t^{\texttt{tgt}} \leftarrow x^{\texttt{edit}} + (x_t^{\texttt{src}} - x^{\texttt{src}})$ \Comment{Coupled branches, \cref{ch4:eq:flowedit_states}}
+      \State $\tilde{v} \leftarrow v_\phi^{w}(x_t^{\texttt{tgt}}; t, c^{\texttt{ref}}) - v_\phi(x_t^{\texttt{src}}; t, \emptyset)$ \Comment{Source anchor, \cref{ch4:eq:re_vel}}
+      \State $x^{\texttt{edit}} \leftarrow x^{\texttt{edit}} - \tilde{v}\,\Delta t$
+      \State $\epsilon \leftarrow \epsilon - \!\left(v_\phi(x_t^{\texttt{tgt}}; t, c^{\texttt{ref}}) - v_\phi(x_t^{\texttt{tgt}}; t, \emptyset)\right) \cdot (1 - t)$
+      \Statex \hspace*{2.2em}$\triangleright$ Dynamic noise update, \cref{ch4:eq:re_noise}
+    \EndFor
+    \State \Return $x^{\texttt{tgt}} \leftarrow x^{\texttt{edit}}$
+  \end{algorithmic}
+\end{algorithm}
+
+\subsection{Latent-Space Contrastive Distillation}
+\label{ch4:sec:contrastive}
+
+Given the pose-aligned pair $(x^{\texttt{src}}, x^{\texttt{tgt}})$ returned by \cref{ch4:alg:re}, minimizing pixel-space MSE $\|x^{\texttt{src}} - x^{\texttt{tgt}}\|_2^2$ directly forces gradients backward through the frozen 3D decoder $\mathcal{D}$ and differentiable renderer $\mathcal{P}$, causing severe gradient attenuation and washed-out textures (\cref{ch4:sec:exp_ablation}).
+To bypass rendering-path attenuation altogether, we lift the 2D fidelity contrast into the native latent space of the pretrained 3D generator via Contrastive Distillation (\cref{ch4:alg:oreo}).
+
+\noindent\textbf{Per-Iteration Rollout and Anchor Prediction.}
+In each training iteration, given a reference image $x^{\texttt{ref}}$, the student generator performs an on-policy ODE rollout to produce a clean 3D latent $z_0 = G_\theta(x^{\texttt{ref}})$.
+We then sample a camera pose $\pi$, render $x^{\texttt{src}} = \mathcal{P}(\mathcal{D}(z_0), \pi)$, and synthesize the enhanced pseudo-GT $x^{\texttt{tgt}}$ via \cref{ch4:alg:re}.
+Next, we sample $t \sim \mathcal{U}(0.02, 0.98)$ and $\epsilon \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$, perturb $z_t = (1 - t)z_0 + t\epsilon$, and compute the student's single-step clean latent estimate as the anchor:
+\begin{equation}
+  \hat{z}_0 = z_t - t \cdot v_\theta(z_t; t, x^{\texttt{ref}}).
+  \label{ch4:eq:anchor}
+\end{equation}
+
+\noindent\textbf{Positive/Negative Targets and Contrastive Loss.}
+Inspired by~\cite{yu2026self}, we re-noise the anchor with a fresh shared noise draw $\epsilon' \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$ as $\hat{z}_t = (1 - t)\hat{z}_0 + t\epsilon'$, and run two single-step conditional forward passes through the frozen pretrained 3D generator $v_{\theta_{\mathrm{pre}}}$ (without CFG):
+\begin{equation}
+  z_0^{+} = \hat{z}_t - t \cdot v_{\theta_{\mathrm{pre}}}(\hat{z}_t; t, x^{\texttt{tgt}}), \qquad
+  z_0^{-} = \hat{z}_t - t \cdot v_{\theta_{\mathrm{pre}}}(\hat{z}_t; t, x^{\texttt{src}}).
+  \label{ch4:eq:pos_neg}
+\end{equation}
+Both $z_0^{+}$ and $z_0^{-}$ are detached from the computational graph.
+Conditioned on $x^{\texttt{tgt}}$, $v_{\theta_{\mathrm{pre}}}$ denoises toward the enhanced high-fidelity appearance; conditioned on $x^{\texttt{src}}$, it denoises toward the unedited rendering.
+We pull the anchor $\hat{z}_0$ toward $z_0^{+}$ and repel it from $z_0^{-}$, while regularizing the student velocity field against $v_{\theta_{\mathrm{pre}}}$ to maintain geometric stability:
+\begin{equation}
+  \mathcal{L}_{\mathrm{contrast}} = \|\hat{z}_0 - z_0^{+}\|_2^2 - \|\hat{z}_0 - z_0^{-}\|_2^2, \qquad
+  \mathcal{L}_{\mathrm{reg}} = \|v_\theta(z_t; t, x^{\texttt{ref}}) - v_{\theta_{\mathrm{pre}}}(z_t; t, x^{\texttt{ref}})\|_2^2,
+  \label{ch4:eq:oreo_loss}
+\end{equation}
+yielding the total objective $\mathcal{L}_{\mathrm{total}} = \mathcal{L}_{\mathrm{contrast}} + \lambda \mathcal{L}_{\mathrm{reg}}$ with $\lambda = 1.0$.
+
+Operating entirely inside the sparse-latent space of $v_\theta$ brings two advantages.
+First, gradients update the flow-matching weights directly without traversing $\mathcal{D}$ or $\mathcal{P}$.
+Second, subtracting the negative distance $\|\hat{z}_0 - z_0^{-}\|_2^2$ cancels shared viewpoint and illumination bias inherent in single-view conditioning, isolating the fidelity gain between $x^{\texttt{src}}$ and $x^{\texttt{tgt}}$.
+
+\begin{algorithm}[tb]
+  \caption{OREO Closed-Loop Post-Training via Dynamic Pseudo-GTs}
+  \label{ch4:alg:oreo}
+  \begin{algorithmic}[1]
+    \Require Trainable 3D generator $v_\theta$, frozen pretrained velocity $v_{\theta_{\mathrm{pre}}}$, frozen decoder $\mathcal{D}$, renderer $\mathcal{P}$, frozen 2D editor $\mathcal{E}_\phi$, regularization weight $\lambda$, learning rate $\eta$
+    \Ensure Aligned parameters $\theta^*$
+    \While{not converged}
+      \State Sample reference image $x^{\texttt{ref}}$ and perform on-policy rollout $z_0 \leftarrow G_\theta(x^{\texttt{ref}})$
+      \State Sample camera pose $\pi$ and render source view $x^{\texttt{src}} \leftarrow \mathcal{P}(\mathcal{D}(z_0), \pi)$
+      \State Synthesize pseudo-GT $x^{\texttt{tgt}} \leftarrow \mathcal{E}_\phi(x^{\texttt{src}}, x^{\texttt{ref}})$ via \cref{ch4:alg:re}
+      \State Sample $t \sim \mathcal{U}(0.02, 0.98)$ and $\epsilon \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$; set $z_t \leftarrow (1 - t)z_0 + t\epsilon$
+      \State Predict student anchor $\hat{z}_0 \leftarrow z_t - t \cdot v_\theta(z_t; t, x^{\texttt{ref}})$
+      \State Sample $\epsilon' \sim \mathcal{N}(\boldsymbol{0}, \boldsymbol{I})$; re-noise $\hat{z}_t \leftarrow (1 - t)\hat{z}_0 + t\epsilon'$
+      \State Compute detached positive $z_0^{+} \leftarrow \mathrm{NoGrad}\!\left(\hat{z}_t - t \cdot v_{\theta_{\mathrm{pre}}}(\hat{z}_t; t, x^{\texttt{tgt}})\right)$
+      \State Compute detached negative $z_0^{-} \leftarrow \mathrm{NoGrad}\!\left(\hat{z}_t - t \cdot v_{\theta_{\mathrm{pre}}}(\hat{z}_t; t, x^{\texttt{src}})\right)$
+      \State $\mathcal{L}_{\mathrm{contrast}} \leftarrow \|\hat{z}_0 - z_0^{+}\|_2^2 - \|\hat{z}_0 - z_0^{-}\|_2^2$
+      \State $\mathcal{L}_{\mathrm{reg}} \leftarrow \|v_\theta(z_t; t, x^{\texttt{ref}}) - v_{\theta_{\mathrm{pre}}}(z_t; t, x^{\texttt{ref}})\|_2^2$
+      \State Update $\theta \leftarrow \theta - \eta \nabla_\theta(\mathcal{L}_{\mathrm{contrast}} + \lambda \mathcal{L}_{\mathrm{reg}})$
+    \EndWhile
+  \end{algorithmic}
+\end{algorithm}
+
+\section{Experiments}
+\label{ch4:sec:experiments}
+
+\subsection{Experimental Setup}
+\label{ch4:sec:exp_setup}
+
+\noindent\textbf{Datasets.}
+Standard 3D evaluation splits derived from Objaverse~\cite{deitke2023objaverse} focus on common everyday objects where pretrained baselines already perform well, masking OOD visual fidelity gaps.
+To evaluate imaginative, stylized, and OOD image-to-3D requests encountered in creative production, we curate the Conceptual Design Dataset containing $2{,}396$ in-the-wild reference images.
+The images are manually filtered from public online sources to retain clean foregrounds, clear silhouettes, and rich material cues while removing duplicates, watermarks, and low-resolution thumbnails.
+We use $2{,}296$ images (image-only, with zero 3D ground truth) for OREO post-training and hold out $100$ references for evaluation.
+To verify that post-training preserves original in-distribution competence, we also evaluate on Google Scanned Objects (GSO)~\cite{downs2022google}.
+
+\noindent\textbf{Implementation Details.}
+We post-train the sparse-latent flow-matching branch of Trellis-image-large~\cite{xiang2025structured} (keeping its sparse-structure branch and decoder $\mathcal{D}$ frozen) using Qwen-Image-Edit-2511~\cite{wu2025qwen} as the frozen 2D editor ($N=12$, $N_e=9$, $w=4$, $1024\times1024$ resolution).
+Optimization uses Adan ($\text{lr}=10^{-4}$, zero weight decay, $\epsilon=10^{-4}$) in \texttt{bf16} mixed precision for $10$ epochs with an effective batch size of $8$ ($1$ per GPU across 8 GPUs) and $\lambda=1.0$.
+In each iteration, we render a single view via Trellis's Gaussian-splatting renderer ($1024\times1024$, white background) at yaw $\sim \mathcal{U}[0^\circ, 360^\circ]$, pitch $0^\circ$, field of view $40^\circ$, and adaptive camera distance (fill ratio $0.9$).
+To prevent the 9-step 2D editor from bottlenecking training speed, we execute the editor as an asynchronous background service overlapped with the next batch's generator update.
+
+\subsection{Validating the 2D Editing Feedback}
+\label{ch4:sec:exp_feedback}
+
+Because the quality and pose fidelity of on-the-fly pseudo-GTs $x^{\texttt{tgt}}$ directly govern what the 3D optimization can learn, we first validate Reinforced Editing (RE) at the 2D view level.
+We compare RE against off-the-shelf editors, calibrate its step schedule, ablate its two algorithmic components, and select its instruction prompt before running 3D post-training.
+
+For each held-out reference in the Conceptual Design Dataset, we generate a 3D asset with Trellis and render 5 views at azimuths $-90^\circ, -45^\circ, 0^\circ, 45^\circ, 90^\circ$.
+We measure fidelity gain via CLIP-ViT-L/14~\cite{radford2021learning} and DINOv3-ViT-L/16~\cite{simeoni2025dinov3} similarity to $x^{\texttt{ref}}$, content preservation via similarity to $x^{\texttt{src}}$, and pose consistency via foreground Mask IoU using U$^2$-Net~\cite{qin2020u2}.
+
+\noindent\textbf{Comparison with Off-the-Shelf 2D Editors.}
+\Cref{ch4:tab:feedback,ch4:fig:edit_comp} compare RE against the original Qwen-Image-Edit-2511 pipeline~\cite{wu2025qwen} and NanoBanana Pro.
+Although NanoBanana Pro posts the highest raw similarity to $x^{\texttt{ref}}$ ($0.8803$ CLIP / $0.9001$ DINO), it does so by abandoning the source viewpoint.
+For example, it snaps the side-view orc warrior back into a frontal pose nearly identical to $x^{\texttt{ref}}$, resulting in a low Mask IoU of $0.6830$.
+Vanilla Qwen-Image-Edit degrades pose alignment even further (Mask IoU $0.6374$), tilting the mage's posture, cropping the full-body cowgirl into a half-body portrait, and turning backgrounds gray.
+In contrast, Reinforced Editing improves fidelity over unedited renderings ($+0.0379$ CLIP, $+0.0299$ DINO) while achieving much higher source preservation ($0.8833$ CLIP / $0.9099$ DINO \wrt $x^{\texttt{src}}$) and tight silhouette alignment ($0.9520$ Mask IoU).
+
+\input{tables/ch4_oreo/feedback-comparison}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch4_oreo/oreo_edit_comparison.png}
+  \caption[Qualitative comparison of 2D editing feedback sources for OREO.]{\textbf{Qualitative comparison of 2D editing feedback sources.} Across five Conceptual Design examples, NanoBanana Pro frequently snaps side views back toward the frontal reference pose, and vanilla Qwen-Image-Edit alters limb poses, framing, and backgrounds. Reinforced Editing (Ours) enhances fine textures while strictly preserving the viewpoint and geometry of $x^{\texttt{src}}$.}
+  \label{ch4:fig:edit_comp}
+\end{figure}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth]{ch4_oreo/ablation_ratio_steps.png}
+  \caption[Quantitative sensitivity of Reinforced Editing to editing ratio and step count.]{\textbf{Quantitative sensitivity of Reinforced Editing parameters.} (a) Editing ratio ($N_e/N$): $0.75$ maximizes semantic gain ($\Delta$CLIP and $\Delta$DINO) while keeping Mask IoU high, whereas $1.0$ causes severe structural collapse. (b) Editing steps ($N_e$) at ratio $\approx 0.75$: gains concentrate up to $9$ steps and saturate thereafter while Mask IoU slowly declines.}
+  \label{ch4:fig:ablation_ratio_steps}
+\end{figure}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth]{ch4_oreo/oreo_ratio.png}
+  \caption[Qualitative sensitivity of Reinforced Editing to the editing ratio.]{\textbf{Qualitative sensitivity of Reinforced Editing to the editing ratio.} A low ratio ($0.25$) leaves renderings nearly unedited, a full ratio ($1.0$) distorts scale and silhouette, and $0.75$ ($N_e=9, N=12$) achieves sharp texture enhancement with faithful geometry.}
+  \label{ch4:fig:ablation_ratio_vis}
+\end{figure}
+
+\noindent\textbf{RE Parameter Sensitivity, Component Ablations, and Prompt Selection.}
+Next, we calibrate RE's operating point and verify its components.
+\Cref{ch4:fig:ablation_ratio_steps,ch4:fig:ablation_ratio_vis} study the editing ratio $N_e/N$ and step count $N_e$.
+Ratio $0.25$ leaves renderings nearly untouched, ratio $1.0$ distorts scale and silhouettes, and ratio $0.75$ maximizes semantic gain while preserving structure.
+Holding the ratio near $0.75$, semantic improvements concentrate up to $N_e=9$ steps and saturate from $15$ to $30$ steps while Mask IoU slowly declines, establishing $N_e=9, N=12$ as our default setting.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth]{ch4_oreo/comparison_grid.png}
+  \caption[Editing trajectories with and without the unconditional source branch in Reinforced Editing.]{\textbf{Editing trajectories with and without the unconditional source branch.} Comparing trajectories without (top) and with (bottom, Ours) the unconditional source velocity branch in \cref{ch4:eq:re_vel} shows that omitting the source branch leads to progressive color oversaturation and structural drift.}
+  \label{ch4:fig:neg_src_branch}
+\end{figure}
+
+\input{tables/ch4_oreo/re-components}
+\input{tables/ch4_oreo/prompt-ablation}
+
+\Cref{ch4:tab:re_components,ch4:fig:neg_src_branch} isolate RE's two algorithmic components.
+Removing the unconditional source branch causes progressive color oversaturation and structural drift, turning both $\Delta$CLIP ($-0.0523$) and $\Delta$DINO ($-0.0497$) negative.
+Removing the dynamic noise update leaves random per-step noise unaligned with the CFG direction, collapsing $\Delta$CLIP to $-0.0001$.
+Finally, \cref{ch4:tab:prompt_ablation} reports our prompt sweep across 13 instructions.
+Fidelity-only instructions fail to specify the novel-view role of $x^{\texttt{src}}$, full 3D reinterpretation degrades CLIP ($-0.0274$), and extra stylistic adjectives weaken the gain.
+In contrast, the minimal two-phrase prompt ``\textit{Rotate the camera. White background.}'' delivers the strongest combined fidelity boost while preventing hallucinated backgrounds.
+
+\subsection{Main 3D Generation Results and User Preference Study}
+\label{ch4:sec:exp_main}
+
+We evaluate our OREO-aligned Trellis model against Pretrained Trellis~\cite{xiang2025structured} and Photo3D (a competing post-training approach on the same Trellis backbone) using the 5-view protocol on both the held-out Conceptual Design Dataset (100 OOD references) and GSO (in-distribution scanned objects).
+
+\input{tables/ch4_oreo/main-results}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth]{ch4_oreo/mv_comparison_final.png}
+  \caption[Main multi-view qualitative comparison of 3D generation fidelity.]{\textbf{Main multi-view qualitative comparison of 3D generation fidelity.} Evaluated on the held-out Conceptual Design Dataset against Pretrained Trellis and Photo3D, OREO recovers sharper micro-textures (\eg, parrot eye and spotted feathers, twisted courtyard trunk) and more coherent back-view colors (\eg, minotaur) while preserving source geometry.}
+  \label{ch4:fig:main_qual}
+\end{figure}
+
+As reported in \cref{ch4:tab:main_results}, OREO outperforms both baselines on the target Conceptual Design distribution, raising CLIP similarity from $0.7613$ to $0.7834$ ($+0.0221$) and DINO similarity from $0.7916$ to $0.8065$ ($+0.0149$), whereas Photo3D drops below the pretrained baseline ($0.7380$ / $0.7837$).
+On GSO, OREO also slightly exceeds Pretrained Trellis ($0.7764$ / $0.7069$ vs.\ $0.7722$ / $0.7022$), confirming that online OOD alignment does not erode in-distribution quality.
+Qualitatively (\cref{ch4:fig:main_qual}), OREO sharpens fine surface details, such as the parrot's eye and spotted plumage, the twisted courtyard tree trunk, and coherent back-view coloration on the minotaur, without introducing Janus artifacts.
+
+\noindent\textbf{Blinded User Preference Study.}
+To assess perceptual quality beyond embedding similarity, $20$ human evaluators (including participants experienced in 3D reconstruction and graphics) compared blinded multi-view renderings of Pretrained Trellis, Photo3D, and OREO across all $100$ held-out Conceptual Design references, judging visual fidelity, 3D consistency, and reference identity jointly.
+OREO achieved the highest preference share at $38\%$, outperforming both Photo3D ($33\%$) and Pretrained Trellis ($29\%$) (\cref{ch4:tab:main_results}).
+
+\subsection{Ablation Studies and Computational Overhead}
+\label{ch4:sec:exp_ablation}
+
+To examine why OREO succeeds where simpler post-training objectives fail and to quantify its runtime profile, we ablate its three core 3D optimization designs and measure asynchronous editing overhead.
+
+\input{tables/ch4_oreo/ablation-3d}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth]{ch4_oreo/mv_ablation_final.png}
+  \caption[Qualitative ablation of OREO's 3D post-training design choices.]{\textbf{Qualitative ablation of OREO's 3D post-training design choices.} We compare Full OREO against three degraded variants: w/ Off-policy Rollout (desaturated, smoothed textures), w/ Pixel-MSE Supervision (gradient attenuation causing washed-out beige/white color drift), and w/ DMD (severe geometric distortion and color collapse).}
+  \label{ch4:fig:ablation_3d}
+\end{figure}
+
+\noindent\textbf{On-Policy vs.\ Off-Policy Rollout.}
+\Cref{ch4:tab:ablation_3d,ch4:fig:ablation_3d} isolate OREO's three 3D training designs.
+Freezing the rollout to $z_0 = G_{\theta_{\mathrm{pre}}}(x^{\texttt{ref}})$ decouples the anchor from the evolving student distribution.
+Although global silhouettes stay intact, textures desaturate and smooth out (\eg, muted glazed roof and faded mecha), lowering CLIP and DINO by $0.0555$ and $0.0452$ relative to Full OREO.
+
+\noindent\textbf{Latent Contrastive vs.\ Pixel-MSE Supervision.}
+Regressing $\|x^{\texttt{src}} - x^{\texttt{tgt}}\|_2^2$ directly through $\mathcal{D}$ and $\mathcal{P}$ incurs severe gradient attenuation.
+This drives outputs toward texture-averaged color shifts, such as a uniform beige roof and washed-out white excavator (CLIP $0.6617$, DINO $0.6982$).
+
+\noindent\textbf{Explicit Reinforced Editing vs.\ Implicit Score Distillation (DMD).}
+Replacing multi-step RE pseudo-GTs with single-step DMD score-distillation gradients from the frozen 2D editor introduces excessive directional variance across noise scales, triggering severe geometric distortion and color collapse (CLIP $0.5393$, DINO $0.5486$).
+This confirms why moving beyond implicit score distillation is necessary when post-training strong pretrained 3D flow generators.
+
+\noindent\textbf{Computational Overhead.}
+As reported in \cref{ch4:tab:compute_overhead}, one generator update (rollout, rendering, and forward/backward pass) takes $\sim22$\,s per iteration.
+Running the 9-step 2D editor sequentially would take $\sim81\%$ of total wall-clock time ($\sim5\times$ slowdown).
+Executing Reinforced Editing as an asynchronous service overlapped with the next batch's generator update lowers effective wait time to $\sim45\%$ per iteration without hurting final alignment quality.
+
+\section{Conclusion}
+\label{ch4:sec:conclusion}
+
+In this chapter, we presented OREO, an on-the-fly post-training alignment framework that transferred fine-grained visual priors from pretrained 2D diffusion editors into modern native 3D generators without paired 3D ground truth.
+By pairing Reinforced Editing for pose-locked pseudo-GT synthesis with Contrastive Distillation for attenuation-free latent-space updates, OREO consistently improved texture realism and reference faithfulness on out-of-distribution concept designs in both automatic metrics and human evaluation, while preserving in-distribution performance on GSO.
+
+\noindent\textbf{Limitations.}
+Inspecting failure cases on the Conceptual Design Dataset reveals four mechanistic limitations: (1) viewpoint drift on face-like subjects, where the 2D editor's canonical portrait bias occasionally nudges oblique faces slightly toward the camera; (2) editor-inherited color and style biases on unusual stone, metallic, or stylized materials; (3) weaker constraints on occluded or thin regions supervised from a single canonical reference; and (4) reliance on coupled geometry--appearance latent spaces like Trellis, whereas two-stage texture-baking pipelines would require a texture-specific contrastive variant.
+More broadly, across Chapters~\ref{chap:scaledreamer}--\ref{chap:oreo}, our diffusion-driven generators advance efficiency and visual fidelity, yet still output unstructured triangle meshes lacking explicit part hierarchies or tunable parameters.
+To overcome this limited editability, Chapter~\ref{chap:diffrevmesh} shifts from image diffusion distillation to coding agents grounded in differentiable 3D geometry.

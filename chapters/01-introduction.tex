@@ -1,49 +1,348 @@
 \chapter{Introduction}
-\label{ch:introduction}
+\label{chap:intro}
 
-\section{Background}
+Three-dimensional (3D) content creation underpins modern interactive computing across virtual and augmented reality (VR/AR), video game production, digital twins, film visual effects, robotics simulation, and industrial design.
+Advances in neural 3D representations~\cite{mildenhall2021nerf,muller2022instant,chan2022efficient,shen2021deep,kerbl20233d} and generative modeling~\cite{poole2022dreamfusion,xiang2025structured,zhao2025hunyuan3d} have enabled 3D synthesis from text prompts or single reference images.
+Yet it remains difficult to generate diverse 3D assets \emph{efficiently} while achieving \emph{high visual fidelity} and retaining \emph{structural editability}.
 
-The introduction should establish the problem, its significance, and the context
-needed to understand the thesis. Begin with the broader research area, narrow the
-discussion to the specific problem, and define the scope of the investigation.
-Avoid turning this section into a second literature review; reserve detailed
-comparison of prior methods for \cref{ch:literature-review}.
+Two structural obstacles lie behind this challenge.
+The first is \emph{3D data scarcity}.
+Existing 3D datasets~\cite{deitke2023objaverse,deitke2023objaversexl,wu2023omniobject3d} remain orders of magnitude smaller than the billion-scale two-dimensional (2D) image corpora~\cite{schuhmann2022laion} behind modern image generators.
+This scarcity limits the concept coverage and visual realism that a 3D generator can acquire from 3D supervision alone.
+The second obstacle is \emph{limited editability}.
+The triangle meshes produced by neural generators and 3D scanners record only the final surface, not the parts, dimensions, or parameters behind it.
+Even a visually faithful asset is therefore hard to modify controllably or reuse.
 
-Factual claims should be supported by appropriate sources. This sentence
-demonstrates a compressed numeric citation \parencite{example2025,example2024};
-citations appear as bracketed numbers such as [1] in the compiled thesis.
+Pretrained foundation models offer complementary leverage on both obstacles.
+Image diffusion and flow-matching models~\cite{ho2020denoising,song2020score,rombach2022high,lipman2022flow,liu2022flow,esser2024scaling}, trained on far richer 2D image collections, encode broad visual and semantic priors over open-vocabulary concepts that can supervise, initialize, or refine 3D generators.
+In parallel, multimodal vision-language models (VLMs) capture structural and programmatic reasoning that can drive coding agents to express 3D shapes as executable code.
+Translating these foundation-model priors into practical 3D creation, however, exposes four interconnected scientific challenges.
 
-\section{Aim and Objectives}
+First, a pretrained text-to-image diffusion model can supervise a text-to-3D generator without requiring a corresponding 3D asset for each training prompt.
+In optimization-based text-to-3D methods~\cite{poole2022dreamfusion,wang2023prolificdreamer}, the image model guides the optimization of a single object through its rendered views, a process known as score distillation.
+Since each new prompt requires a separate optimization, generating a large collection of objects is time-consuming.
+Learning-based methods~\cite{lorraine2023att3d,qian2024atom,xie2024latte3d} extend score distillation to train a shared generator across many prompts, allowing it to synthesize new objects in a single forward pass.
+However, the same guidance that works well for individual objects can produce excessively large gradients and destabilize the training of a deep text-to-3D generator~\cite{lorraine2023att3d,ma2024scaledreamer}.
 
-State the overall aim in one precise sentence, then translate it into objectives
-that can be evaluated by the methods and results. Each objective should correspond
-to a later methodological step and a reported finding.
+Second, when the text-to-image model serves only as a teacher, the 3D generator still has to learn from scratch.
+One way to reduce this training cost is to initialize the generator with the pretrained weights of the image model~\cite{liu2024pi3d,mercier2024hexagen3d}.
+Conventional approaches train the adapted model to denoise latent codes obtained from 3D assets, making training dependent on the very data that are scarce.
+This raises the question of how to adapt a pretrained image model for 3D generation without ground-truth 3D latents.
 
-An objectives list can be used when it improves readability:
+Third, generators trained through image supervision alone still struggle to capture intricate geometry.
+Native image-to-3D generators pretrained on large 3D collections~\cite{xiang2025structured,zhao2025hunyuan3d,lai2025hunyuan3d2_5} recover more detailed shapes, but their renderings often lack the fine textures and shading of imaginative or stylized references.
+A pretrained image editor can enhance these details, but it may also change the viewpoint or pose of the rendered object.
+The challenge is to use these edits to improve the visual fidelity of the 3D generator while preserving the geometry it already captures.
 
-\begin{enumerate}[label=\textbf{O\arabic*:},leftmargin=*]
-  \item define a reproducible problem setting;
-  \item compare representative methods under consistent conditions; and
-  \item analyse uncertainty, limitations, and generalisability.
-\end{enumerate}
+Fourth, extending mesh-to-code reconstruction from clean industrial solids in computer-aided design (CAD) to general 3D meshes remains challenging.
+Coding agents can author modular scripts across open categories, but rendered views alone provide limited information about precise dimensions and part placements~\cite{mallis2025cadassistant,ye2026code4scene}.
+When a part is misplaced, the agent may mistake a small error in a numerical parameter for a flaw in the program structure.
 
-\subsection{Research Questions}
+This thesis first investigates how image diffusion models can help train and refine 3D generators when direct 3D supervision is limited.
+It then examines how geometric feedback can guide a coding agent in recovering an editable program from a generated or scanned mesh.
+\Cref{sec:intro_lit_review} reviews the relevant literature, and \Cref{sec:intro_contrib} presents our main contributions and thesis organization.
 
-Research questions should be specific, answerable, and aligned with the objectives.
-If hypotheses are used, state them after the relevant question and define the
-evidence that would support or challenge each one.
+\section{Literature Review}
+\label{sec:intro_lit_review}
 
-\subsubsection{Scope and Terminology}
+In this section, we review prior literature closely connected to this thesis along four interconnected themes.
+We first examine 3D representations and generative paradigms, then trace how 2D diffusion priors advance 3D synthesis and alignment, and finally discuss procedural modeling and mesh-to-program reconstruction.
 
-Define the population, data, task, and evaluation boundary that apply throughout
-the thesis. Introduce specialised terms once and use them consistently; a glossary
-or abbreviation list is preferable when many recurring terms are required.
+\subsection{3D Representations}
+\label{sec:lit_representations}
 
-Technical terms may be clarified in a footnote.\footnote{Footnotes should be concise and should not be used as a substitute for essential argumentation or citation.}
+\noindent\textbf{Explicit Geometry, Implicit Fields, and Compressed 3D Latents.}
+In 3D vision and graphics, geometric representations span a continuum from low-level explicit primitives to high-level structured programs.
+Classical explicit formats represent shapes directly in 3D space through regular voxel grids and sparse octrees~\cite{wu20153d,wang2017ocnn}, unordered point clouds~\cite{pointflow,nichol2022point}, or triangle meshes.
+Voxels support regular 3D convolutions yet suffer from cubic memory growth at high resolution, whereas point clouds remain lightweight but lack explicit surface connectivity.
+Graphics engines and simulation software widely support triangle meshes, while 3D Gaussian Splatting (3DGS)~\cite{kerbl20233d} represents scenes as anisotropic Gaussians for real-time differentiable rasterization.
 
-\section{Thesis Organisation}
+Continuous neural representations model geometry and radiance as functions of spatial coordinates without restricting queries to a fixed grid.
+Signed distance fields (SDFs) and occupancy fields~\cite{park2019deepsdf,mescheder2019occupancy,yariv2021volume,wang2021neus} represent surfaces implicitly as level sets.
+Methods such as Deep Marching Tetrahedra (DMTet)~\cite{shen2021deep}, FlexiCubes~\cite{shen2023flexicubes}, and differentiable Marching Cubes~\cite{wei2023neumanifold} extract explicit meshes from sampled scalar fields.
+Neural Radiance Fields (NeRF)~\cite{mildenhall2021nerf} model continuous volumetric density and radiance, while Instant-NGP (iNGP)~\cite{muller2022instant} and Triplanes~\cite{chan2022efficient} accelerate spatial queries via hash grids and orthogonal 2D feature planes.
+To scale modern 3D transformers, recent frameworks further compress these geometries into unstructured latent token sets~\cite{zhang20233dshape2vecset} or structured sparse-voxel latents~\cite{xiang2025structured} that decouple generative modeling from high-resolution surface or Gaussian decoding.
 
-\cref{ch:literature-review} reviews the relevant literature. \cref{ch:study-one}
-demonstrates a self-contained study with its own introduction, methods, results,
-and discussion. \cref{ch:conclusions} integrates the conclusions and identifies
-directions for future research.
+\noindent\textbf{Topology-Aware Surfaces, B-Reps, and Procedural Programs.}
+Despite strong visual expressiveness, dense meshes extracted from implicit fields or latent decoders remain unstructured and poorly suited to downstream editing.
+To improve surface regularity, artist-created mesh representations~\cite{nash2020polygen,siddiqui2024meshgpt,chen2024meshanything,tang2024edgerunner} model compact, clean polygon topology directly.
+In CAD, boundary representations (B-Reps)~\cite{guo2022complexgen,liu2024point2cad,xu2024brepgen} describe solids through the geometry and topology of their faces, edges, and vertices.
+Neural fields, polygon meshes, and B-Reps describe the resulting geometry or appearance without necessarily retaining the operations used to construct an object.
+By contrast, procedural representations based on constructive solid geometry (CSG) or parametric CAD~\cite{requicha1980representations,sharma2018csgnet,jones2020shapeassembly,wu2021deepcad} encode the operations used to build a shape.
+Programs that expose part dimensions and relationships can simplify structural edits, although inferring these controls from visual observations remains difficult.
+
+\subsection{3D Generative Paradigms}
+\label{sec:lit_paradigms}
+
+\noindent\textbf{Optimization-Based 3D Generation.}
+Optimization-based 3D generation synthesizes an individual 3D asset from scratch by iteratively updating its geometric and appearance parameters through differentiable rendering.
+Early efforts guided neural radiance fields with pretrained vision-language embeddings such as CLIP~\cite{radford2021learning,jain2022zero}, before score distillation replaced discriminative alignment with richer generative priors from 2D text-to-image diffusion models~\cite{poole2022dreamfusion,wang2023score,wang2023prolificdreamer}.
+Because supervision comes solely from pretrained 2D models, this paradigm bypasses 3D data scarcity and unlocks open-vocabulary synthesis across creative concepts.
+However, repeating iterative optimization for every new prompt or image incurs heavy computation, suffers from view-consistency artifacts, and cannot amortize shared 3D structural knowledge across shapes.
+
+\noindent\textbf{Learning-Based Neural 3D Generation.}
+To move beyond slow per-asset optimization, learning-based neural 3D generation trains amortized models that synthesize assets rapidly across diverse concepts.
+Early 3D-aware generative adversarial networks such as EG3D~\cite{chan2022efficient} and GET3D~\cite{gao2022get3d} learned category-specific 3D distributions from image collections, yet suffered from mode collapse and struggled to scale across open object categories.
+Modern open-category systems rely primarily on \emph{feed-forward} predictors, \emph{autoregressive} sequence models, and iterative \emph{diffusion} or \emph{flow-matching} generators.
+Feed-forward approaches map input conditions to a 3D representation in a single network pass, encompassing text-conditioned amortized generators~\cite{lorraine2023att3d,qian2024atom,xie2024latte3d} alongside supervised Large Reconstruction Models (LRMs).
+LRM frameworks either regress 3D assets directly from a single image~\cite{hong2023lrm,tochilkin2024triposr,boss2024sf3d} or pair multi-view image synthesis with sparse-view reconstruction~\cite{li2024instant3d,wang2024crm,tang2024lgm,xu2024instantmesh,wei2024meshlrm}.
+While fast, single-view regression tends to blur occluded regions under geometric ambiguity, and two-stage reconstruction remains sensitive to cross-view conflicts in synthesized multi-view inputs.
+Autoregressive 3D models~\cite{nash2020polygen,siddiqui2024meshgpt,chen2024meshanything,chen2024meshxl,tang2024edgerunner,zhao2025deepmesh} instead cast mesh synthesis as next-token prediction over quantized vertices or faces, producing compact artist-style topology.
+However, discrete sequence length bottlenecks limit their geometric resolution and surface texture complexity compared with continuous latent generators.
+
+By contrast, native 3D diffusion and flow-matching generators model shape distributions through iterative sampling in 3D representation spaces.
+Early native models operated over implicit MLPs in Shap-E~\cite{jun2023shap}, factorized Triplanes in DiffTF~\cite{cao2023large}, 3DTopia~\cite{hong20243dtopia}, and LN3Diff~\cite{lan2024ln3diff}, or Gaussian volumes in GVGEN~\cite{he2024gvgen}.
+Scaling transformer backbones over larger curated 3D collections~\cite{deitke2023objaverse,deitke2023objaversexl,wu2023omniobject3d} then established two dominant native latent architectures.
+VecSet-based latent transformers~\cite{zhang20233dshape2vecset}, including CraftsMan~\cite{li2024craftsman}, CLAY~\cite{zhang2024clay}, Direct3D~\cite{wu2024direct3d}, TripoSG~\cite{li2025triposg}, and the Hunyuan3D series~\cite{zhao2025hunyuan3d,lai2025hunyuan3d2_5}, encode shapes as compact unstructured token sets.
+A complementary line organizes features over structured sparse voxel grids to preserve spatial locality, as in XCube~\cite{ren2024xcube}, Trellis~\cite{xiang2025structured}, and Direct3D-S2~\cite{wu2025direct3d}.
+Because a single reference image provides concrete spatial cues while offloading open-vocabulary composition to mature 2D image models, mainstream native frameworks have increasingly converged on image-to-3D generation~\cite{xiang2025structured,zhao2025hunyuan3d,ye2025hi3dgen}.
+Even so, learning-based 3D generators remain fundamentally constrained by 3D data scarcity.
+Although 3D datasets have grown from early synthetic and scanned collections~\cite{chang2015shapenet,downs2022google,collins2022abo,wu2023omniobject3d,yu2023mvimgnet} to web-scale curated repositories~\cite{deitke2023objaverse,deitke2023objaversexl,lin2025objaverseplusplus}, they remain far smaller and noisier than billion-scale 2D corpora~\cite{schuhmann2022laion}.
+Consequently, supervised 3D training still leaves native generators behind modern 2D image models in fine surface detail and visual realism, particularly on imaginative or stylized references.
+
+\noindent\textbf{Programmatic and Code-Driven 3D Generation.}
+An orthogonal generative paradigm treats 3D asset creation as program synthesis rather than surface regression or latent denoising.
+Early neural methods inferred shape programs from geometric observations~\cite{sharma2018csgnet,tian2019shapeprograms} or learned to generate CAD command sequences from examples of construction histories~\cite{wu2021deepcad}.
+More recently, multimodal large language and vision-language models have enabled open-vocabulary code-driven 3D authoring from text prompts, reference images, or target geometry~\cite{khan2024text2cad,mallis2025cadassistant,lin2026procedura}.
+Even when a program exposes editable parts, their dimensions and relative positions may differ substantially from those of the target object.
+
+\subsection{Leveraging 2D Diffusion Priors for 3D Generation and Alignment}
+\label{sec:lit_diffusion_priors}
+
+To address the limited concept coverage and surface realism of 3D-supervised generation, researchers draw on the rich visual priors of pretrained 2D diffusion models through three distinct mechanisms.
+These encompass distillation objectives for supervising 3D synthesis, architectural adaptation of 2D diffusion backbones to 3D, and 2D editing priors for refinement and generator post-training.
+
+\noindent\textbf{Score Distillation for 3D Generation.}
+Score distillation turns a pretrained 2D text-to-image diffusion model into a differentiable supervision objective that lifts 2D visual priors into 3D without any 3D training data.
+Score Distillation Sampling (SDS)~\cite{poole2022dreamfusion} and Score Jacobian Chaining~\cite{wang2023score} enable open-vocabulary synthesis of individual 3D assets directly from text prompts using a 2D diffusion prior~\cite{rombach2022high}.
+Because it requires only differentiable rendering, score distillation generalizes seamlessly across radiance fields~\cite{metzer2023latent}, textured meshes~\cite{lin2023magic3d,chen2023fantasia3d,tsalicoglou2023textmesh}, and 3D Gaussians~\cite{tang2023dreamgaussian,yi2023gaussiandreamer,liang2023luciddreamer}, supporting tasks from coarse geometry synthesis to detailed appearance refinement~\cite{sun2023dreamcraft3d}.
+For individual assets, Variational Score Distillation (VSD)~\cite{wang2023prolificdreamer} and other refinements to the distillation objective~\cite{wang2024esd,huang2023dreamtime,yu2023text,zhu2023hifa,katzir2023noise,wang2023steindreamer,wu2024consistent3d,wei2024adversarial,yang2025hybrid} address problems such as oversaturation and mode collapse.
+
+Beyond per-asset optimization, score distillation also enables training amortized 3D generators over text corpora~\cite{lorraine2023att3d,li2023instant3d,qian2024atom}.
+Some methods rely on image priors without direct 3D supervision~\cite{lorraine2023att3d}, while others incorporate 3D data for initialization and shape regularization~\cite{xie2024latte3d}.
+By sharing parameters across prompts, these generators transfer 3D structural knowledge between related concepts, eliminate repetitive per-asset optimization, and synthesize novel assets in a single feed-forward pass.
+
+The stability of generator training depends in part on how the distillation objective models the distribution of rendered images.
+SDS assumes a Dirac distribution for a fixed view of an asset, and the strong guidance often needed for convergence can produce excessively large gradients in deep generators~\cite{poole2022dreamfusion,lorraine2023att3d,qian2024atom}.
+VSD instead fits an auxiliary diffusion model to the rendered images~\cite{wang2023prolificdreamer}.
+Alternating this adaptation with generator training can impair the auxiliary model's prompt comprehension and lead to mode collapse on large prompt corpora~\cite{ma2024scaledreamer}.
+
+\noindent\textbf{Adapting 2D Diffusion Backbones for 3D Synthesis.}
+Rather than using a frozen 2D diffusion model solely as an external loss while training a 3D network from scratch, a second mechanism adapts pretrained 2D backbones directly for 3D synthesis.
+Inheriting pretrained 2D weights preserves broad open-vocabulary semantics and visual priors from billion-scale image corpora while easing optimization.
+At the multi-view level, adapting 2D backbones with camera conditioning, cross-view attention, and auxiliary depth or normal modalities yields 3D-consistent multi-view generators~\cite{liu2023zero1to3,shi2023mvdream,long2023wonder3d,qiu2023richdreamer}.
+Such multi-view models mitigate single-view Janus artifacts~\cite{armandpour2023re} and serve as stronger geometric priors for downstream score distillation or sparse-view reconstruction.
+For direct 3D output, some approaches adapt pretrained 2D latent diffusion backbones~\cite{rombach2022high} to denoise latent codes obtained from 3D training assets~\cite{liu2024pi3d,mercier2024hexagen3d}.
+Their training targets are limited by the availability of high-quality 3D assets and inconsistencies in object orientation across collections.
+Other approaches jointly denoise multi-view latents and predict triplane features under multi-view image supervision~\cite{li2024dual3d}.
+In either setting, extensive fine-tuning on narrow training distributions risks forgetting concepts learned during image pretraining.
+
+\noindent\textbf{2D Editing Priors and Native 3D Post-Training Alignment.}
+Once generation shifts to native image-to-3D diffusion and flow-matching backbones, the primary bottleneck moves from basic geometry recovery to fine surface detail and visual realism, particularly on imaginative or stylized references.
+Rather than synthesizing 3D assets from scratch, leveraging 2D diffusion priors in this regime aims to transfer rich local texture and shading knowledge directly into pretrained native 3D generators.
+Researchers have explored human preference feedback in both text-to-image synthesis~\cite{wallace2023diffusion} and text-to-3D generation~\cite{ye2024dreamreward}.
+Preferences indicate which outputs are favored but do not necessarily specify how to correct local appearance details.
+For native 3D generators, an alternative is to use enhanced multi-view renderings as visual targets during post-training~\cite{liang2026photo3d}.
+
+Bringing modern 2D image editors into online 3D post-training as direct visual supervision still presents two coupled challenges.
+On the 2D feedback side, supervising rendered views requires strictly preserving camera pose and foreground silhouette, whereas existing instruction-based~\cite{brooks2023instructpix2pix,zhang2023magicbrush,sheynin2023emu,wu2025qwen,labs2025flux1kontextflowmatching} and inversion-based 2D editors~\cite{hertz2022prompt,mokady2023null} frequently introduce viewpoint or structural drift.
+On the 3D optimization side, stably propagating 2D visual gains into a pretrained 3D latent backbone without paired 3D ground truth or geometric degradation remains an open challenge.
+
+\subsection{Procedural 3D Modeling and Mesh-to-Program Reconstruction}
+\label{sec:lit_procedural}
+
+\noindent\textbf{Closed-Domain Structural Decomposition and Neural Program Decoders.}
+Neural 3D representations primarily describe geometry and appearance rather than the construction rules that relate individual parts of an object.
+Recent efforts improve surface regularity through cleaner polygon topology~\cite{siddiqui2024meshgpt,chen2024meshanything} or decompose neural shapes into semantic components~\cite{lin2025partcrafter,yang2025omnipart,liu2025partfield}, yet each component remains a fixed mesh fragment rather than an editable geometric rule.
+One approach to recovering executable structure searches for combinations of fitted primitives that reproduce the target geometry~\cite{du2018inversecsg}, but the search space grows rapidly with part count.
+Collections of CAD construction histories~\cite{willis2021fusion360} also support learning from recorded modeling operations.
+Learned decoders infer CSG trees, part assemblies, or procedural scripts from geometric observations~\cite{sharma2018csgnet,tian2019shapeprograms,jones2020shapeassembly,rukhovich2025cadrecode,kolodiazhnyi2026cadrille,dai2025meshcoder}.
+Single-pass predictions often lose accuracy on unfamiliar shapes because the decoder must infer both program structure and numerical arguments without iterative geometric verification.
+Stepwise reconstruction methods~\cite{kabisov2026cadena} use geometric feedback to revise partial programs, but the available edits remain constrained by the supported modeling operations.
+
+\noindent\textbf{Open-Category Agentic Coding and Differentiable Geometry.}
+To generalize beyond fixed training distributions, recent coding agents pair vision-language models with 3D scripting environments to author, render, and iteratively revise executable programs across open object categories~\cite{yuan2024premise,alrashedy2025cadcodeverify,mallis2025cadassistant,yin2026viga,cheng2026vision2cad,lin2026procedura}.
+These agents excel at high-level structural reasoning, decomposing unfamiliar shapes into named modules, loops, and Boolean constructions, yet 2D rendered feedback conceals exact 3D metric offsets~\cite{ye2026code4scene}.
+Tuning continuous geometric dimensions through discrete language tokens converges slowly and often mistakes minor numeric misalignment for topological flaws.
+Some agents refine dimensions numerically by using finite differences to estimate how a signed-distance loss varies with each parameter~\cite{savrasov2026cadfather}.
+This requires additional evaluations for each parameter, and the inside--outside distinction needed for signed distances can be ambiguous on open meshes.
+A parallel line of differentiable procedural geometry propagates analytic 3D surface gradients back to continuous parameters, building on shape sensitivity theory~\cite{chen2008shape,delfour2011shapes}, exact mesh Boolean tracking~\cite{zhou2016meshboolean}, differentiable CAD and node-graph optimizers~\cite{cascaval2022differentiable,kodnongbua2023reparamcad}, and soft-relaxed CSG~\cite{yuan2024diffcsg,liu2024fuzzyboolean}.
+Existing differentiable frameworks, however, operate only on fixed hand-crafted templates or watertight occupancy fields whose relaxations round sharp edges and fail on open, thin-sheet, or non-manifold meshes.
+Bridging open-ended agentic program synthesis with scalable analytic 3D differentiation over general meshes therefore remains an open challenge.
+
+\section{Contributions and Thesis Organization}
+\label{sec:intro_contrib}
+
+This thesis advances 3D content creation along four progressive studies organized into two complementary foundation-model paradigms, as illustrated in \cref{fig:thesis_org}.
+The first paradigm leverages image diffusion distillation across \Cref{chap:scaledreamer,chap:prd,chap:oreo} to overcome 3D data scarcity.
+It progresses from scalable 3D-data-free supervision in ScaleDreamer and pretrained 2D backbone adaptation in TriplaneTurbo to online visual alignment of native image-to-3D generators in OREO.
+The second paradigm shifts to coding agents in \Cref{chap:diffrevmesh}, where \revmesh overcomes the limited editability of raw triangle meshes by lifting them into editable parametric programs.
+
+Stable distillation allows a generator to learn from many prompts, but training the network from scratch remains costly.
+Reusing pretrained image models reduces this cost, although intricate geometry remains difficult to recover through image supervision alone.
+We therefore turn to models pretrained on 3D assets and study how to improve their visual fidelity while preserving geometry.
+Even a visually faithful surface reveals little about how its parts were constructed, motivating our final study of program recovery from generated or scanned meshes.
+
+\begin{figure}[t]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      >=Stealth,
+      font=\footnotesize,
+      hdr/.style={
+          rectangle, rounded corners=2.5pt, fill=ThesisInk!85, text=white,
+          minimum height=0.58cm, align=center, inner sep=4pt, font=\scriptsize\bfseries
+      },
+      pbadge/.style={
+          rectangle, rounded corners=3.5pt, fill=#1!78!black, text=white,
+          text width=2.70cm, align=center, inner sep=4pt, font=\scriptsize\bfseries
+      },
+      qbox/.style={
+          rectangle, rounded corners=3pt, draw=ThesisInk!45, thick, fill=black!3,
+          text width=3.65cm, minimum height=1.15cm, align=center, inner sep=4.5pt,
+          font=\scriptsize
+      },
+      chbox/.style={
+          rectangle, rounded corners=3pt, draw=ThesisInk!75, thick, fill=white,
+          text width=5.35cm, minimum height=1.15cm, align=left, inner sep=5.5pt
+      },
+      goal/.style={
+          rectangle, rounded corners=3pt, draw=teal!65!black, thick, fill=teal!7,
+          text width=3.75cm, minimum height=1.15cm, align=center, inner sep=4.5pt
+      },
+      arrow/.style={->, thick, draw=ThesisInk!75},
+      stepnote/.style={font=\tiny\itshape, text=ThesisInk!80, align=left, fill=white, inner sep=1.5pt}
+  ]
+      % Column headers
+      \node[hdr, text width=2.70cm] (hp) at (-6.85, 1.18) {Paradigm};
+      \node[hdr, text width=3.65cm] (hq) at (-3.15, 1.18) {Core Research Question};
+      \node[hdr, text width=5.35cm] (hm) at (1.95, 1.18) {Proposed Framework};
+      \node[hdr, text width=3.75cm] (hg) at (7.10, 1.18) {Target Capability};
+
+      % Row 1: Chapter 2
+      \node[qbox] (q2) at (-3.15, 0.00) {%
+          How to scale 3D-data-free\\score distillation stably?%
+      };
+      \node[chbox] (c2) at (1.95, 0.00) {%
+          \textbf{Chapter~\ref{chap:scaledreamer}: ScaleDreamer (ASD)}\\
+          {\scriptsize Frozen-prior asynchronous score distillation}%
+      };
+      \node[goal] (g2) at (7.10, 0.00) {%
+          \textbf{Scalable Efficiency}\\
+          {\scriptsize Fast 3D-data-free synthesis}%
+      };
+
+      % Row 2: Chapter 3
+      \node[qbox] (q3) at (-3.15, -1.78) {%
+          How to transfer 2D weights\\without 3D training data?%
+      };
+      \node[chbox] (c3) at (1.95, -1.78) {%
+          \textbf{Chapter~\ref{chap:prd}: TriplaneTurbo (PRD)}\\
+          {\scriptsize Few-step rendering distillation \& PETA}%
+      };
+      \node[goal] (g3) at (7.10, -1.78) {%
+          \textbf{Efficient Transfer}\\
+          {\scriptsize Fast, pose-consistent meshes}%
+      };
+
+      % Row 3: Chapter 4
+      \node[qbox] (q4) at (-3.15, -3.56) {%
+          How to elevate native\\image-to-3D visual realism?%
+      };
+      \node[chbox] (c4) at (1.95, -3.56) {%
+          \textbf{Chapter~\ref{chap:oreo}: OREO}\\
+          {\scriptsize Online 2D editing \& contrastive alignment}%
+      };
+      \node[goal] (g4) at (7.10, -3.56) {%
+          \textbf{Visual Fidelity}\\
+          {\scriptsize Fine-grained surface realism}%
+      };
+
+      % Subtle paradigm divider
+      \draw[dashed, ThesisInk!35] (-8.33, -4.64) -- (9.10, -4.64);
+
+      % Row 4: Chapter 5
+      \node[qbox] (q5) at (-3.15, -5.72) {%
+          How to lift raw meshes\\into editable programs?%
+      };
+      \node[chbox] (c5) at (1.95, -5.72) {%
+          \textbf{Chapter~\ref{chap:diffrevmesh}: \revmesh}\\
+          {\scriptsize Differentiable literals \& bilevel agent}%
+      };
+      \node[goal] (g5) at (7.10, -5.72) {%
+          \textbf{Structural Editability}\\
+          {\scriptsize Modular parametric programs}%
+      };
+
+      % Left paradigm grouping badges aligned with row spans
+      \node[pbadge=PolyURed, minimum height=4.71cm] (p1) at (-6.85, -1.78) {%
+          Paradigm I\\[4pt]
+          Image Diffusion\\Distillation\\[5pt]
+          {\normalfont\itshape\tiny Tackles 3D\\data scarcity}%
+      };
+      \node[pbadge=orange!80!black, minimum height=1.15cm] (p2) at (-6.85, -5.72) {%
+          Paradigm II\\[1.5pt]
+          Coding Agents\\[1.5pt]
+          {\normalfont\itshape\tiny Tackles limited editability}%
+      };
+
+      % Clean horizontal row arrows
+      \foreach \i in {2,3,4,5} {
+          \draw[arrow] (q\i.east) -- (c\i.west);
+          \draw[arrow] (c\i.east) -- (g\i.west);
+      }
+
+      % Vertical progression arrows with concise boundary notes
+      \draw[arrow] (c2.south) -- node[right=3pt, stepnote] {reuse 2D weights} (c3.north);
+      \draw[arrow] (c3.south) -- node[right=3pt, stepnote] {move to native 3D} (c4.north);
+      \draw[arrow] (c4.south) -- node[right=3pt, stepnote] {lift meshes to code} (c5.north);
+  \end{tikzpicture}%
+  }
+  \caption[Dual-paradigm organization and progression of this thesis.]{\textbf{Dual-paradigm organization and progression of this thesis.} Each chapter responds to a concrete research question along two complementary foundation-model paradigms. Chapters~\ref{chap:scaledreamer}--\ref{chap:oreo} leverage image diffusion priors to overcome 3D data scarcity across scalable distillation, 2D-to-3D backbone transfer, and native image-to-3D fidelity alignment, while Chapter~\ref{chap:diffrevmesh} shifts to coding agents grounded in differentiable geometry to overcome the limited editability of unstructured meshes.}
+  \label{fig:thesis_org}
+\end{figure}
+
+\medskip
+\noindent\textbf{\Cref{chap:scaledreamer}. Scalable 3D-data-free score distillation.}\par\nobreak
+In ScaleDreamer~\cite{ma2024scaledreamer}, we study how to estimate the score of the rendered-image distribution without repeatedly adapting a diffusion model during text-to-3D generator training.
+VSD fits its auxiliary model by reducing the noise prediction error on these images.
+We observe that the frozen image model also predicts noise more accurately at earlier stages of the reverse diffusion process.
+This suggests that shifting the evaluation timestep can approximate the reduction in prediction error obtained through fine-tuning.
+Asynchronous Score Distillation (ASD) therefore evaluates the same frozen model twice, keeping the original timestep for the text-conditioned image prior and sampling an earlier one for the rendered-image distribution.
+Across different generator architectures and single- or multi-view teachers, ASD supports stable training and maintains strong prompt consistency even on large text corpora.
+
+\medskip
+\noindent\textbf{\Cref{chap:prd}. Parameter-efficient 2D-to-3D backbone adaptation.}\par\nobreak
+ScaleDreamer trains a generator from scratch, raising the question of whether the image model's pretrained weights could also initialize the 3D generator.
+Conventional latent diffusion training requires a clean 3D latent to perturb and recover, which is unavailable without 3D training assets.
+The key observation is that each intermediate prediction of the clean latent can be decoded into a 3D object and evaluated through its rendered views.
+Progressive Rendering Distillation (PRD)~\cite{ma2025progressive} therefore starts from Gaussian noise and uses ASD to supervise appearance, multi-view consistency, and geometry at each denoising step.
+We limit training to a short denoising sequence and detach gradients between steps to reduce memory consumption.
+With Parameter-Efficient Triplane Adaptation (PETA), we retain the pretrained weights of Stable Diffusion and adapt its self-attention to the distinct features of geometry and texture planes.
+TriplaneTurbo thus generates textured meshes from text prompts in a few steps.
+
+\medskip
+\noindent\textbf{\Cref{chap:oreo}. Online visual fidelity alignment for native image-to-3D generators.}\par\nobreak
+Although TriplaneTurbo generates textured meshes efficiently without direct 3D supervision, it still struggles to capture fine geometric details.
+Native image-to-3D generators pretrained on curated 3D collections recover more detailed geometry but still exhibit muted shading and blurred local textures on imaginative or stylized references.
+As the generator changes during post-training, a fixed collection of enhanced views may no longer reflect the errors it makes.
+We therefore propose On-the-fly Rendering-Editing Optimization (OREO)~\cite{ma2026oreo}, which constructs supervision from the current generator's own outputs without paired 3D ground truth.
+At each iteration, Reinforced Editing enhances a newly rendered view while preserving its viewpoint and spatial layout.
+Contrastive Distillation uses the student's predicted clean latent as an anchor and applies the supervision directly in latent space.
+The frozen pretrained generator denoises the same perturbed anchor twice, first conditioned on the edited view and then on the original rendering.
+The loss pulls the anchor toward the first prediction and away from the second while regularizing the velocity field.
+On Trellis, OREO improves visual fidelity on imaginative references while maintaining comparable similarity between rendered views and reference images on common scanned objects.
+
+\medskip
+\noindent\textbf{\Cref{chap:diffrevmesh}. Proceduralizing general meshes with differentiable literals.}\par\nobreak
+The methods in \Cref{chap:scaledreamer,chap:prd,chap:oreo} improve synthesis speed and visual realism but do not expose the construction rules or parameters needed to edit individual parts.
+We propose \revmesh, a bilevel framework for recovering editable programs from meshes by separating structural synthesis from continuous parameter calibration.
+Differentiable Literal Calibration exploits the fact that Boolean clipping subdivides primitive faces without bending them.
+Each surviving facet remains on its parent plane, so its normal motion can be traced back to the numeric literals defining the primitive.
+We use these derivatives to minimize unsigned surface distance to the raw target mesh without changing the program structure or requiring watertight repair.
+In the outer loop, Interleaved Structural Evolution locates missing geometry in regions of the target mesh named by the agent.
+The compiler traces excess geometry to the code modules that produced it.
+The coding agent revises the affected modules, and the inner loop calibrates each candidate before comparison to reduce the influence of inaccurate initial dimensions.
+
+\medskip
+Finally, \Cref{chap:conclusion} summarizes the main contributions of this thesis, analyzes the methodological progression and practical trade-offs across the four frameworks, and outlines future research directions toward unified generative and procedural 3D content creation.

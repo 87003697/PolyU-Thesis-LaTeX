@@ -16,11 +16,18 @@
 
 \LoadClass[12pt,a4paper,oneside,openany]{report}
 
-% PolyU requires A4 but does not specify margins; use 25 mm on all sides.
-% If the department asks for a wider binding margin, comment out the next
-% line and use left=40mm instead:
-% \RequirePackage[a4paper,left=40mm,right=25mm,top=25mm,bottom=25mm]{geometry}
-\RequirePackage[a4paper,margin=25mm]{geometry}
+% Match Lingchen's PolyU 2026/27 `book` (a4paper, 12pt, oneside) geometry
+% verbatim: 390pt x 592pt text block (~36.4 mm left/right, ~44.5 mm top/bottom).
+\RequirePackage[
+  a4paper,
+  textwidth=390pt,
+  textheight=592pt,
+  left=103.27pt,
+  top=127.14pt,
+  headheight=20pt,
+  headsep=19.87pt,
+  footskip=54pt
+]{geometry}
 \RequirePackage[T1]{fontenc}
 \RequirePackage[utf8]{inputenc}
 \RequirePackage[english]{babel}
@@ -75,10 +82,10 @@
   \pdfminorversion=7
 \fi
 
-% Use PolyU red for links. The `blackaccent` option makes links black.
+% Use black text throughout by default (`blackaccent`); pass `redaccent` for PolyU red links.
 \definecolor{PolyURed}{HTML}{A02337}
 \definecolor{PolyUGrey}{HTML}{58595B}
-\definecolor{ThesisInk}{HTML}{202124}
+\definecolor{ThesisInk}{HTML}{000000}
 \definecolor{ThesisPanel}{HTML}{F3F4F6}
 \definecolor{ThesisRule}{HTML}{C9CDD3}
 
@@ -120,12 +127,7 @@
   {}
   {\ClassWarning{polyu-thesis}{Unable to neutralise a contents title link}}
 
-% Use the font's centred dot instead of a baseline period in list leaders.
-\xpatchcmd{\@dottedtocline}
-  {\hbox{.}}
-  {\hbox{\textperiodcentered}}
-  {}
-  {\ClassWarning{polyu-thesis}{Unable to align contents dot leaders}}
+% Keep standard baseline dot leaders in contents and float lists.
 
 % Apply the class line-spacing option throughout the thesis.
 \newcommand{\polyu@applylinespacing}{%
@@ -136,67 +138,81 @@
 % which is not a float and would otherwise inherit the body line spacing.
 \AtBeginEnvironment{longtable}{\setstretch{\setspace@singlespace}}
 
-\setlength{\parindent}{1.5em}
-\setlength{\parskip}{0pt}
+\setlength{\parindent}{17.62pt}
+\setlength{\parskip}{0pt plus 1pt}
+\widowpenalty=10000
+\clubpenalty=10000
 \setlist{nosep}
 \setcounter{secnumdepth}{3}
 % Show chapters, sections, and subsections in the contents.
 \setcounter{tocdepth}{2}
-% Allow two-line running heads.
-\setlength{\headheight}{27pt}
 
-% Set captions in the body font and size.
-\captionsetup{font={normalsize,rm},labelfont={bf,rm},labelsep=period}
-\captionsetup[algorithm]{font={normalsize,rm},labelfont={bf,rm},labelsep=period}
+% Match Lingchen's caption and float layout (1.5-spaced small captions,
+% top-aligned floats, generous table-caption gap).
+\captionsetup{font={small,rm,stretch=1.5},labelfont={bf,rm},labelsep=period,skip=8pt}
+\captionsetup[table]{position=top,skip=14pt,justification=raggedright,singlelinecheck=false}
+\captionsetup[algorithm]{font={small,rm,stretch=1.5},labelfont={bf,rm},labelsep=period}
 \captionsetup[lstlisting]{
-  font={normalsize,rm},
+  font={small,rm,stretch=1.5},
   labelfont={bf,rm},
   labelsep=period,
   justification=raggedright,
   singlelinecheck=false
 }
+\AtBeginEnvironment{figure}{\setstretch{1.1}}
+\AtBeginEnvironment{figure*}{\setstretch{1.1}}
+\setlength{\textfloatsep}{16pt plus 2pt minus 2pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+\setlength{\@fptop}{0pt}
+\setlength{\@dblfptop}{0pt}
+\setlength{\@fpsep}{12pt}
+\setlength{\@dblfpsep}{12pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\setlength{\@dblfpbot}{0pt plus 1fil}
 \sisetup{detect-all}
 \graphicspath{{figures/}}
 \renewcommand{\arraystretch}{1.12}
 
-% Serif heading hierarchy.
+% Exact chapter heading proportions aligned with Lingchen's PolyU 2026/27 thesis.
 \titleformat{\chapter}[display]
-  {\normalfont\rmfamily\bfseries\color{ThesisInk}\raggedright}
-  {\fontsize{12}{14}\selectfont\color{ThesisInk}\MakeUppercase{\chaptertitlename}\ \thechapter}
-  {7pt}
-  {\fontsize{26}{31}\selectfont}
-  [\vspace{8pt}\color{ThesisRule}\titlerule]
+  {\normalfont\rmfamily\bfseries\color{ThesisInk}\raggedright\setstretch{1.5}}
+  {\huge\chaptertitlename\ \thechapter}
+  {27pt}
+  {\Huge}
 \titleformat{name=\chapter,numberless}[display]
   {\normalfont\rmfamily\bfseries\color{ThesisInk}\raggedright}
   {}
   {0pt}
-  {\fontsize{26}{31}\selectfont}
-  [\vspace{8pt}\color{ThesisRule}\titlerule]
-\titlespacing*{\chapter}{0pt}{-8pt}{30pt}
+  {\Huge}
+\titlespacing*{\chapter}{0pt}{38pt}{40pt}
+\titlespacing*{name=\chapter,numberless}{0pt}{33pt}{33pt}
 \titleformat{\section}
-  {\normalfont\Large\rmfamily\bfseries\color{ThesisInk}}
+  {\normalfont\Large\rmfamily\bfseries\color{ThesisInk}\raggedright}
   {\thesection}{0.7em}{}
 \titleformat{\subsection}
-  {\normalfont\large\rmfamily\bfseries\color{ThesisInk}}
+  {\normalfont\large\rmfamily\bfseries\color{ThesisInk}\raggedright}
   {\thesubsection}{0.7em}{}
 \titleformat{\subsubsection}
-  {\normalfont\normalsize\rmfamily\bfseries\color{ThesisInk}}
+  {\normalfont\normalsize\rmfamily\bfseries\color{ThesisInk}\raggedright}
   {\thesubsubsection}{0.7em}{}
 
-% Running heads; chapter-opening pages show only the page number.
-\renewcommand{\chaptermark}[1]{\markboth{\thechapter\quad #1}{}}
+% Classic running heads with centered bottom page numbers on all pages.
+\renewcommand{\chaptermark}[1]{\markboth{\chaptername~\thechapter.\ #1}{}}
 \renewcommand{\sectionmark}[1]{\markright{\thesection\quad #1}}
-\fancyhf{}
-\fancyhead[L]{\small\rmfamily\nouppercase{\leftmark}}
-\fancyhead[R]{\small\rmfamily\thepage}
-\renewcommand{\headrulewidth}{0.3pt}
-\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{thesis}{%
+  \fancyhf{}%
+  \fancyhead[L]{\small\rmfamily\nouppercase{\leftmark}}%
+  \fancyfoot[C]{\rmfamily\thepage}%
+  \renewcommand{\headrulewidth}{0.4pt}%
+  \renewcommand{\footrulewidth}{0pt}%
+}
 \fancypagestyle{plain}{%
   \fancyhf{}%
-  \fancyfoot[C]{\small\rmfamily\thepage}%
+  \fancyfoot[C]{\rmfamily\thepage}%
   \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0pt}%
 }
-\pagestyle{fancy}
+\pagestyle{thesis}
 
 \newcolumntype{L}[1]{>{\raggedright\let\newline\\\arraybackslash\hspace{0pt}}m{#1}}
 \newcolumntype{C}[1]{>{\centering\let\newline\\\arraybackslash\hspace{0pt}}m{#1}}
@@ -281,24 +297,28 @@
 % entry in itself. Every other front-matter list is added with
 % \addcontentsline, so the printed contents and the PDF outline share one
 % anchor. Do not also call \bookmark for those lists: that duplicates them.
-\newcommand{\polyu@uniformlist}[3]{%
+% Slightly tighten chapter gaps in TOC to avoid sparse trailing pages (matching Lingchen).
+\patchcmd{\l@chapter}{\vskip 1.0em}{\vskip 8pt}{}{%
+  \ClassWarning{polyu-thesis}{Unable to tighten TOC chapter spacing}}
+
+\newcommand{\polyu@uniformlist}[4]{%
   \begingroup
-    \polyu@applylinespacing
+    \onehalfspacing
     \chapter*{#1}%
     #3%
-    \@mkboth{\MakeUppercase{#1}}{\MakeUppercase{#1}}%
-    \@starttoc{#2}%
+    \@mkboth{#1}{#1}%
+    {#4\@starttoc{#2}}%
   \endgroup
 }
 \renewcommand{\tableofcontents}{%
   \polyu@uniformlist{\contentsname}{toc}{%
     \bookmark[dest=\@currentHref,level=0]{\contentsname}%
-  }%
+  }{\small}%
 }
 \newcommand{\polyu@listedlist}[2]{%
   \polyu@uniformlist{#1}{#2}{%
     \addcontentsline{toc}{chapter}{#1}%
-  }%
+  }{}%
 }
 \renewcommand{\listoffigures}{\polyu@listedlist{\listfigurename}{lof}}
 \renewcommand{\listoftables}{\polyu@listedlist{\listtablename}{lot}}
@@ -309,62 +329,68 @@
 \newcommand{\thesisfrontchapter}[1]{%
   \clearpage
   \chapter*{#1}%
-  \@mkboth{\MakeUppercase{#1}}{\MakeUppercase{#1}}%
+  \@mkboth{#1}{#1}%
   \addcontentsline{toc}{chapter}{#1}%
 }
 
-% Stacked signature block from the 2026/27 RPg handbook: the signature line
-% labelled (Signed), then the student-name line labelled (Name of student).
-% \studentsignature is only the material above the first line.
+% Right-aligned declaration signature block following the 2026/27 RPg handbook
+% and classic PolyU thesis layout.
 \newcommand{\studentsignatureblock}{%
-  \par\noindent
-  \begin{minipage}{0.42\textwidth}
-    \centering
-    \studentsignature\par
-    \vspace{1mm}\hrule
-    \vspace{1mm}(Signed)\par
-    \vspace{12mm}
-    \studentname\par
-    \vspace{1mm}\hrule
-    \vspace{1mm}(Name of student)\par
-  \end{minipage}\par
+  \begin{flushright}
+    \begingroup
+    \singlespacing
+    \newcommand{\polyu@declfield}[1]{%
+      \makebox[5.2cm][l]{%
+        \rlap{\raisebox{-1.2mm}{\rule{5.2cm}{0.4pt}}}%
+        \makebox[5.2cm][c]{##1}}%
+    }%
+    \begin{tabular}{@{}c@{\hspace{3mm}}l@{}}
+      \polyu@declfield{\studentsignature} & (Signed) \\[10mm]
+      \polyu@declfield{\studentname} & (Name of student)
+    \end{tabular}
+    \endgroup
+  \end{flushright}
 }
 
 \newcommand{\thesisfrontmatter}{%
   \clearpage
   \pagenumbering{roman}%
   \setcounter{page}{1}%
+  \pagestyle{plain}%
 }
 
 \newcommand{\thesismainmatter}{%
   \clearpage
   \pagenumbering{arabic}%
   \setcounter{page}{1}%
+  \pagestyle{thesis}%
 }
 
 \newcommand{\makecoverpage}{%
   \clearpage
   \thispagestyle{empty}%
   \begin{center}
-    \vspace*{18mm}
-    {\Large\rmfamily\bfseries\MakeUppercase{\thesistitle}\par}
+    \onehalfspacing
+    \setlength{\parindent}{0pt}
+    \vspace*{14mm}
+    {\fontsize{18}{26}\selectfont\rmfamily\MakeUppercase{\thesistitle}\par}
     \vfill
-    {\large\rmfamily\bfseries\MakeUppercase{\studentname}\par}
-    \vspace{18mm}
-    {\large\degreeabbr\par}
-    \vspace{18mm}
-    {\large The Hong Kong Polytechnic University\par}
+    {\Large\rmfamily\MakeUppercase{\studentname}\par}
+    \vspace{16mm}
+    {\Large\rmfamily\degreeabbr\par}
+    \vfill
+    {\fontsize{15}{22}\selectfont\rmfamily The Hong Kong Polytechnic University\par}
     \ifdualdegree
       \vspace{10mm}
-      {\large This programme is jointly offered by The Hong Kong Polytechnic University and \partneruniversity\par}
+      {\large\rmfamily This programme is jointly offered by The Hong Kong Polytechnic University and \partneruniversity\par}
     \fi
-    \vfill
-    {\large\awardyear\par}
+    \vspace{4mm}
+    {\fontsize{15}{22}\selectfont\rmfamily\awardyear\par}
     \ifinitialsubmission
-      \vspace{18mm}
-      {\large Initial Submission for Examination Purpose\par}
+      \vspace{14mm}
+      {\normalsize\rmfamily Initial Submission for Examination Purpose\par}
     \fi
-    \vspace*{12mm}
+    \vspace*{8mm}
   \end{center}
   \clearpage
 }
@@ -372,25 +398,27 @@
 \newcommand{\makethesistitlepage}{%
   \thispagestyle{empty}%
   \begin{center}
-    \vspace*{10mm}
-    {\Large\rmfamily\bfseries The Hong Kong Polytechnic University\par}
-    \vspace{12mm}
-    {\large\department\par}
+    \onehalfspacing
+    \setlength{\parindent}{0pt}
+    \vspace*{8mm}
+    {\fontsize{14.4}{22}\selectfont\rmfamily The Hong Kong Polytechnic University\par}
+    {\fontsize{14.4}{22}\selectfont\rmfamily\department\par}
     \ifdualdegree
       \vspace{6mm}
-      {\large\partneruniversity\par}
-      \vspace{3mm}
-      {\large\partnerdepartment\par}
+      {\large\rmfamily\partneruniversity\par}
+      \vspace{2mm}
+      {\large\rmfamily\partnerdepartment\par}
     \fi
     \vfill
-    {\Large\rmfamily\bfseries\thesistitle\par}
+    {\fontsize{17.28}{25}\selectfont\rmfamily\thesistitle\par}
     \vfill
-    {\large\studentname\par}
+    {\large\rmfamily\studentname\par}
     \vfill
-    {\large A thesis submitted in partial fulfilment of the requirements for the degree of \degree\par}
-    \vfill
-    {\large\initialsubmissionmonth\ \initialsubmissionyear\par}
-    \vspace*{12mm}
+    {\normalsize\rmfamily A thesis submitted in partial fulfilment of the requirements for\\
+      the degree of \degree\par}
+    \vspace{4mm}
+    {\normalsize\rmfamily\initialsubmissionmonth\ \initialsubmissionyear\par}
+    \vspace*{8mm}
   \end{center}
   \clearpage
 }

@@ -1,0 +1,19 @@
+\begin{table}[tb]
+  \centering
+  \caption[Ablation study on the timestep shift in ASD with Stable Diffusion.]{\textbf{Ablation study on the timestep shift in ASD with Stable Diffusion.} We evaluate the sampling strategy and range parameter $\eta$ of the asynchronous timestep shift $\Delta t$ on DF415 using 3DConv-net and Stable Diffusion.}
+  \label{ch2:tab:ablation_sd}
+  \small
+  \setlength{\tabcolsep}{8pt}
+  \begin{tabular}{@{}llcc@{}}
+    \toprule
+    \textbf{Timestep Shift Strategy} & \textbf{Parameter} & \textbf{Sim $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+    \midrule
+    \multirow{2}{*}{Deterministic: $\Delta t = \eta(t - T_{\mathrm{min}})$} & $\eta = 0.1$ & 0.214 & 0.178 \\
+    & $\eta = 0.2$ & 0.214 & 0.180 \\
+    \midrule
+    \multirow{3}{*}{Stochastic: $\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$} & $\eta = 0$ & 0.235 & 0.267 \\
+    & $\eta = 0.1$ & \best{0.237} & \best{0.276} \\
+    & $\eta = 0.2$ & 0.229 & 0.237 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

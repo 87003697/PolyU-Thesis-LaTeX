@@ -11,6 +11,31 @@
 ]{biblatex}
 \addbibresource{references.bib}
 
+% Diagrams for thesis organization and illustrations.
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+
+% Math and table helper macros.
+\newcommand{\scoredelta}[2]{\makebox[2.8em][r]{#1}\hspace{0.06em}{\scriptsize(#2)}}
+\newcommand{\revmesh}{DiffRevMesh\xspace}
+\newcommand{\wrt}{w.r.t.\xspace}
+
+% Allow flexible float placement and avoid overfull lines.
+\allowdisplaybreaks
+\setlength{\emergencystretch}{3em}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+
+% Give algorithmicx line anchors unique names across algorithms/chapters.
+\makeatletter
+\renewcommand{\theHALG@line}{\thealgorithm.\arabic{ALG@line}}
+\makeatother
+
 \hypersetup{
   pdftitle={\thesistitle},
   pdfauthor={\studentname},

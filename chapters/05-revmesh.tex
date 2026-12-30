@@ -1,0 +1,373 @@
+\chapter{DiffRevMesh: Proceduralizing General Meshes with Differentiable Literals}
+\label{chap:diffrevmesh}
+
+Chapters~\ref{chap:scaledreamer}--\ref{chap:oreo} leveraged pretrained image diffusion models to advance neural 3D generation in scalability, inference speed, and visual realism.
+Across all three frameworks, however, the output remains an unstructured triangle mesh that specifies only what a surface looks like rather than how it is constructed.
+To overcome this limited editability, this chapter shifts our foundation-model paradigm from image diffusion distillation to coding agents grounded in differentiable 3D geometry.
+Extending mesh-to-program reconstruction beyond clean industrial CAD solids to general 3D meshes, including open boundaries, thin sheets, and multi-part assemblies, exposes a key challenge.
+Feed-forward neural decoders collapse outside their training distributions, while coding agents lacking analytic 3D gradients back to source code must guess continuous numeric parameters through discrete tokens, confounding small numeric offsets with structural flaws.
+In this chapter, we present \revmesh, a bilevel framework that decouples continuous parameter calibration from discrete structural synthesis.
+In the inner loop, Differentiable Literal Calibration backpropagates analytic unsigned surface-distance gradients across discrete Boolean clipping directly to source-code numeric literals in a single sparse pass, writing updates in place as literal-only diffs.
+In the outer loop, Interleaved Structural Evolution combines agent-painted 3D part regions with compiler-level part provenance to attribute post-calibration residuals bidirectionally and calibrate every structural branch before deterministic champion selection.
+Across industrial CAD solids (ABC-Hard) and open-category general meshes (Scenario-3D), \revmesh substantially outperforms both learned decoders and coding agents while recovering compact, modular, editable 3D programs.
+
+\section{Introduction}
+\label{ch5:sec:intro}
+
+Whether synthesized by neural 3D generators such as those in Chapters~\ref{chap:scaledreamer}--\ref{chap:oreo} or acquired through 3D scanning, a raw triangle mesh records geometry only as an unordered collection of vertices and faces.
+In contrast, a 3D modeling program captures design intent explicitly through named parts, hierarchical layouts, symmetries, and tunable parameters~\cite{du2018inversecsg,jones2020shapeassembly}.
+As shown in \cref{ch5:fig:teaser,ch5:fig:motivation}, lifting a raw mesh into compact modular code connects neural surface synthesis with controllable downstream authoring.
+Users can resize components, adjust hole placements, or repose articulated sub-parts through concise, interpretable edits~\cite{jones2023shapecoder,kodnongbua2023reparamcad}.
+While reverse engineering clean mechanical CAD solids has progressed steadily~\cite{wu2021deepcad,liu2024point2cad,rukhovich2025cadrecode,kolodiazhnyi2026cadrille,kabisov2026cadena}, proceduralizing general 3D assets remains largely open.
+Characters, creatures, vehicles, architectural props, and neural-generated meshes feature open-category multi-part topologies, delicate appendages, thin open shells, and non-manifold seams that break the watertight solid assumptions of traditional CAD pipelines.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\textwidth,trim={0 118 0 96},clip]{ch5_revmesh/teaser.png}
+  \caption[Proceduralizing general 3D meshes into modular, part-structured programs with DiffRevMesh.]{\textbf{Proceduralizing general 3D meshes with \revmesh.} Starting from each unlabeled raw target mesh (top-right inset), \revmesh recovers a compact, modular 3D program whose color-coded named parts map directly to their generating source-code functions.}
+  \label{ch5:fig:teaser}
+\end{figure}
+
+Existing mesh-to-program paradigms struggle to combine open-ended structural expressivity with sub-millimeter metric accuracy on general meshes.
+Feed-forward neural decoders~\cite{tian2019shapeprograms,rukhovich2025cadrecode,kolodiazhnyi2026cadrille,dai2025meshcoder,ye2025primitiveanything} predict discrete operations and continuous numbers jointly in a single pass without iterative verification, leading to steep accuracy drops on unseen categories and multi-part assemblies.
+Coding agents~\cite{yuan2024premise,alrashedy2025cadcodeverify,mallis2025cadassistant,lin2026procedura,yin2026viga,cheng2026vision2cad} generalize across open categories by iteratively authoring and revising free-form 3D scripts.
+However, 2D rendered views~\cite{mallis2025cadassistant,lin2026procedura,ye2026code4scene} hide exact 3D metric offsets, and black-box parameter tuning via finite differences~\cite{michel2021dagamendment,savrasov2026cadfather,nehme2026cadfit} incurs a full mesh recompilation per parameter query.
+Without scalable 3D gradients back to code, agents guess continuous numbers through discrete tokens~\cite{wang2026adsl,liu2026harnessbench}, confounding minor numeric misalignments with topological flaws.
+In parallel, differentiable procedural geometry methods~\cite{cascaval2022differentiable,kodnongbua2023reparamcad,yuan2024diffcsg,liu2024fuzzyboolean,stekovic2025pytorchgeonodes} optimize continuous parameters smoothly, yet operate only on fixed hand-crafted templates or watertight soft-relaxed CSG trees that blur sharp edges and cannot differentiate arbitrary agent-authored scripts.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.84\textwidth]{ch5_revmesh/motivation.png}
+  \caption[Downstream parametric editing unlocked by proceduralizing a raw mesh.]{\textbf{Downstream parametric editing unlocked by proceduralization.} Lifting a raw triangle mesh (a) into a modular program (b) exposes named parts and continuous parameters, enabling concise structural and semantic edits such as resizing or reposing components in (c) and (d).}
+  \label{ch5:fig:motivation}
+\end{figure}
+
+Drawing on symbolic--numeric decoupling in program synthesis~\cite{chugh2016sketchnsketch,yuan2024diffcsg,romeraparedes2024funsearch}, we decompose any executable 3D parametric program into a discrete structure graph $\boldsymbol{G}$ and a continuous vector of source-code numeric literals $\boldsymbol{\theta}$, and formulate \revmesh as a bilevel optimization framework.
+In the inner loop, \textbf{Differentiable Literal Calibration} optimizes all continuous literals $\boldsymbol{\theta}$ in place under fixed $\boldsymbol{G}$.
+It propagates analytic surface gradients across discrete Boolean clipping back to source spans, minimizing an unsigned surface distance directly on raw, non-watertight meshes without heuristic watertight repair~\cite{huang2020manifoldplus,hu2022tetwild}.
+Because every candidate topology is judged at its calibrated optimum $\boldsymbol{\theta}^{+}$, any remaining 3D surface residual cleanly isolates a discrete structural defect.
+In the outer loop, \textbf{Interleaved Structural Evolution} equips a coding agent with bidirectional semantic-level error attribution.
+Target-to-source residuals over agent-painted 3D part regions localize missing features, while source-to-target residuals traced through compiler-level part provenance pinpoint the code modules generating excess geometry.
+Each round branches targeted structural revisions and calibrates every candidate before deterministic champion selection.
+
+In summary, the main contributions of this chapter are threefold:
+\begin{itemize}
+  \item We propose \revmesh, a bilevel framework that extends mesh-to-program reconstruction beyond clean industrial CAD parts to open-category, non-watertight general meshes by decoupling agentic structural synthesis from gradient-based continuous parameter calibration.
+  \item We derive Differentiable Literal Calibration, a sparse three-factor adjoint gradient passing analytically through discrete Boolean clipping from raw unsigned surface distances back to source-code numeric literals in a single pass, updating parameters via structure-preserving literal-only code diffs.
+  \item We introduce Interleaved Structural Evolution, coupling agent-painted target part regions with compiler-level part-to-triangle provenance on a multi-lattice Surface IoU metric to turn raw 3D residuals into module-level counterfactual gains and calibrated branch selection.
+\end{itemize}
+
+\section{Related Work}
+\label{ch5:sec:related}
+
+We situate \revmesh across three intersecting lines of research: learned 3D shape-to-program reconstruction, agentic 3D coding, and differentiable procedural geometry.
+
+\noindent\textbf{3D Shape-to-Program Reconstruction.}
+Feed-forward neural decoders translate point clouds or meshes into CAD command sequences or executable scripts~\cite{wu2021deepcad,willis2021fusion360,xu2022skexgen,rukhovich2025cadrecode,kolodiazhnyi2026cadrille,dai2025meshcoder}.
+Beyond mechanical CAD, neural program synthesis parses voxels or point clouds into CSG trees and primitive assemblies~\cite{sharma2018csgnet,tian2019shapeprograms,jones2020shapeassembly,ye2025primitiveanything}, leveraging self-supervised rewriting and abstraction discovery~\cite{jones2022plad,jones2023shapecoder}, neural CSG and extrusion parsers~\cite{kania2020ucsgnet,ren2021csgstump,yu2022caprinet,ren2022extrudenet,li2023secadnet}, or B-rep reconstruction~\cite{guo2022complexgen,liu2024point2cad}.
+To move past single-pass prediction, search-based optimizers~\cite{fayolle2016evolutionary,du2018inversecsg,nehme2026cadfit} and learned residual editors~\cite{kabisov2026cadena} refine primitives iteratively.
+However, single-pass decoders collapse outside their training distributions, combinatorial search scales poorly with part count, and learned editors remain tied to fixed domain grammars.
+
+\noindent\textbf{Agentic 3D Modeling and Program Evolution.}
+Recent LLM and VLM coding agents author and revise 3D scripts iteratively from text or rendered views~\cite{khan2024text2cad,yuan2024premise,alrashedy2025cadcodeverify,yin2026viga,mallis2025cadassistant,cheng2026vision2cad,lin2026procedura}.
+Yet 2D visual inspection conceals exact 3D metric offsets~\cite{ye2026code4scene}, and predicting continuous numbers via discrete tokens struggles to reach sub-millimeter alignment~\cite{wang2026adsl,liu2026harnessbench}.
+Inspired by symbolic--numeric decoupling in scientific discovery~\cite{romeraparedes2024funsearch,shojaee2025llmsr}, CADFather~\cite{savrasov2026cadfather} pairs CAD proposals with finite-difference optimization over signed distances, but pays $O(K)$ mesh recompilations per step and assumes closed industrial solids.
+\revmesh removes per-parameter recompilations through single-pass analytic surface gradients on raw meshes and adds bidirectional region and part error attribution.
+
+\noindent\textbf{Differentiable Procedural Geometry.}
+Differentiable CAD and node-graph optimizers enable handle editing and parameter inversion~\cite{cascaval2022differentiable,kodnongbua2023reparamcad,gaillard2022adpm,stekovic2025pytorchgeonodes,michel2021dagamendment}, or approximate Booleans via soft rasterization and fuzzy logic~\cite{yuan2024diffcsg,liu2024fuzzyboolean}.
+These systems, however, optimize only fixed hand-crafted templates and rely on watertight occupancy or soft relaxations that round sharp edges and fail on open, thin-sheet, or non-manifold meshes where heuristic repair~\cite{huang2020manifoldplus,hu2022tetwild,kazhdan2013screened} fabricates spurious geometry.
+Classical shape sensitivity theory~\cite{chen2008shape,delfour2011shapes} and boundary differentiation~\cite{banovic2018adocct,li2018edgesampling,bangaru2020warpedarea,worchel2023differentiable} establish that CSG boundaries inherit normal velocities from parent primitives.
+Combining exact Boolean face provenance~\cite{zhou2016meshboolean,manifold3d} with forward-mode automatic differentiation~\cite{griewank2008evaluating}, \revmesh differentiates arbitrary agent-authored programs directly back to source literals via structure-preserving literal diffs~\cite{chugh2016sketchnsketch}.
+
+\section{Method}
+\label{ch5:sec:method}
+
+We present \revmesh in three stages: the bilevel symbolic--numeric decomposition (\cref{ch5:sec:formulation}), inner-loop calibration of source-code literals across Boolean clipping (\cref{ch5:sec:differentiation}), and outer-loop structural evolution driven by bidirectional semantic-level error attribution (\cref{ch5:sec:evolution}).
+
+\subsection{Program Decomposition and Bilevel Formulation}
+\label{ch5:sec:formulation}
+
+We decompose an executable 3D parametric program into a discrete structure graph and a continuous literal vector as $\boldsymbol{P} = (\boldsymbol{G}, \boldsymbol{\theta})$, compiled deterministically by $\mathcal{C}$ into a triangle mesh $\boldsymbol{M} = \mathcal{C}(\boldsymbol{G}, \boldsymbol{\theta})$.
+Here $\boldsymbol{G}$ captures modular \texttt{part} functions, control-flow loops, integer repetition counts, constructive primitives, Boolean operations, and the active execution branch.
+The vector $\boldsymbol{\theta} = (\theta_1, \dots, \theta_K) \in \mathbb{R}^K$ gathers the $K$ continuous floating-point literals parsed from the source text together with their character spans.
+Under a fixed $\boldsymbol{G}$, the compiled surface $\partial \boldsymbol{M}$ varies smoothly with $\boldsymbol{\theta}$, allowing continuous updates to be written back in place without altering code topology.
+
+Given an unlabeled target mesh $\boldsymbol{M}_T$ and a non-differentiable geometric fidelity metric $\mathcal{M}$, we seek a champion program $\boldsymbol{P}^* = (\boldsymbol{G}^*, \boldsymbol{\theta}^*)$ solving the bilevel problem:
+\begin{equation}
+  \begin{aligned}
+    \max_{\boldsymbol{G}} \quad & \mathcal{M}\!\left(\mathcal{C}(\boldsymbol{G}, \boldsymbol{\theta}^{+}),\, \boldsymbol{M}_T\right), \\
+    \text{s.t.} \quad & \boldsymbol{\theta}^{+} = \arg\min_{\boldsymbol{\theta} \in \mathbb{R}^K} \mathcal{L}\!\left(\mathcal{C}(\boldsymbol{G}, \boldsymbol{\theta}),\, \boldsymbol{M}_T\right).
+  \end{aligned}
+  \label{ch5:eq:bilevel}
+\end{equation}
+As overviewed in \cref{ch5:fig:method} and formalized in \cref{ch5:alg:revmesh}, the inner loop minimizes a differentiable unsigned surface distance $\mathcal{L}$ under fixed $\boldsymbol{G}$ to obtain calibrated literals $\boldsymbol{\theta}^{+}$ and mesh $\boldsymbol{M}^{+} = \mathcal{C}(\boldsymbol{G}, \boldsymbol{\theta}^{+})$.
+The outer loop evolves $\boldsymbol{G}$ across rounds from post-calibration residuals and selects champions deterministically by $\mathcal{M}$.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.96\textwidth]{ch5_revmesh/method.png}
+  \caption[Overview of the DiffRevMesh bilevel proceduralization framework.]{\textbf{Overview of the \revmesh bilevel proceduralization framework.} One-shot initialization performs (1) Part Painting to partition $\partial\boldsymbol{M}_T$ into $M$ named regions and (2) Code Synthesis to author an initial modular program $(\boldsymbol{G}_0, \boldsymbol{\theta}_0)$. An interleaved bilevel loop then couples (3) Differentiable Literal Calibration (pulling compiled surfaces onto $\boldsymbol{M}_T$ via $\nabla_{\boldsymbol{\theta}}\mathcal{L}$ to write literal-only diffs) with (4) Interleaved Structural Evolution (branching new topologies guided by bidirectional Missing and Extra error attribution and recalibrating every candidate before deterministic champion selection).}
+  \label{ch5:fig:method}
+\end{figure}
+
+\begin{algorithm}[tb]
+  \caption{\revmesh Bilevel Proceduralization}
+  \label{ch5:alg:revmesh}
+  \begin{algorithmic}[1]
+    \Require Unlabeled target mesh $\boldsymbol{M}_T$, calibration step budget $T_{\mathrm{fit}}$
+    \Ensure Champion procedural program $\boldsymbol{P}^* = (\boldsymbol{G}^*, \boldsymbol{\theta}^*)$
+    \State Paint $\partial\boldsymbol{M}_T$ into $M$ named 3D part regions and synthesize initial modular program $\boldsymbol{P}_0 = (\boldsymbol{G}_0, \boldsymbol{\theta}_0)$
+    \State $\boldsymbol{\theta}_0^{+} \leftarrow \textsc{Calibrate}(\boldsymbol{G}_0, \boldsymbol{\theta}_0, T_{\mathrm{fit}})$
+    \State Initialize champion $\boldsymbol{P}^* \leftarrow (\boldsymbol{G}_0, \boldsymbol{\theta}_0^{+})$ and candidate pool $\boldsymbol{H} \leftarrow \{\boldsymbol{P}^*\}$
+    \While{agent continues refining}
+      \State Compute 12-lattice surface-cell feedback: $\{e_m^{\mathrm{miss}}, e_m^{\mathrm{exc}}\}_{m=1}^M$, per-part counterfactual gains, and regional leaders across $\boldsymbol{H}$ (\cref{ch5:eq:attribution})
+      \State Optionally refine painted regions and branch $B$ structural variants $\{(\boldsymbol{G}_i, \boldsymbol{\theta}_i)\}_{i=1}^{B}$ from $\boldsymbol{H}$
+      \For{$i = 1$ to $B$}
+        \State $\boldsymbol{\theta}_i^{+} \leftarrow \textsc{Calibrate}(\boldsymbol{G}_i, \boldsymbol{\theta}_i, T_{\mathrm{fit}})$
+        \State $\boldsymbol{H} \leftarrow \boldsymbol{H} \cup \{(\boldsymbol{G}_i, \boldsymbol{\theta}_i^{+})\}$
+      \EndFor
+      \State Deterministically update $\boldsymbol{P}^* \leftarrow \arg\max_{\boldsymbol{P} \in \boldsymbol{H}} \mathcal{M}(\mathcal{C}(\boldsymbol{P}), \boldsymbol{M}_T)$
+    \EndWhile
+    \State \Return $\boldsymbol{P}^*$
+    \Statex
+    \Function{Calibrate}{$\boldsymbol{G}, \boldsymbol{\theta}, T_{\mathrm{fit}}$}
+      \For{$s = 1$ to $T_{\mathrm{fit}}$}
+        \State Compile $\boldsymbol{M}$ and sparse factors $\frac{\partial \boldsymbol{v}}{\partial \boldsymbol{\theta}}, \frac{\partial \hat{\boldsymbol{v}}}{\partial \boldsymbol{v}} \leftarrow \mathcal{C}(\boldsymbol{G}, \boldsymbol{\theta})$
+        \State Compute $\nabla_{\boldsymbol{\theta}} \mathcal{L}(\boldsymbol{M}, \boldsymbol{M}_T)$ via \cref{ch5:eq:chain_rule,ch5:eq:usd} and update $\boldsymbol{\theta}$ (lever-normalized Adam)
+      \EndFor
+      \State Write $\boldsymbol{\theta}^{+}$ back to recorded source spans as a literal-only code diff
+      \State \Return $\boldsymbol{\theta}^{+}$
+    \EndFunction
+  \end{algorithmic}
+\end{algorithm}
+
+\subsection{Differentiable Literal Calibration}
+\label{ch5:sec:differentiation}
+
+Solving the inner problem of \cref{ch5:eq:bilevel} efficiently requires differentiating arbitrary agent-authored 3D scripts, including discrete Boolean cuts, directly onto raw and potentially open target meshes without paying an $O(K)$ finite-difference recompilation cost.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.88\textwidth]{ch5_revmesh/literal_chain.png}
+  \caption[Mechanism of Differentiable Literal Calibration across Boolean clipping.]{\textbf{Mechanism of Differentiable Literal Calibration across Boolean clipping.} To fit the notched target $\boldsymbol{M}_T$ in (a), a Boolean \texttt{difference} clips primitive triangles in (b). Each newly created seam vertex $\hat{v}$ remains coplanar with its parent primitive triangle $\triangle(v_1, v_2, v_3)$, so affine planar weights $(w_1, w_2, w_3)$ transmit corner gradients $\nabla_{\hat{\boldsymbol{v}}}\mathcal{L}$ in (c) back to primitive vertices and source-code literals in a single sparse pass, emitting a literal-only code diff that leaves $\boldsymbol{G}$ untouched.}
+  \label{ch5:fig:literal_chain}
+\end{figure}
+
+\noindent\textbf{Three-Factor Adjoint Chain Rule.}
+Compilation runs in two stages (\cref{ch5:fig:literal_chain}).
+First, smooth constructors map source literals $\boldsymbol{\theta} \in \mathbb{R}^K$ to stacked primitive vertices $\boldsymbol{v}(\boldsymbol{\theta}) \in \mathbb{R}^{3N}$.
+Second, discrete Boolean operations slice those primitives into final surface facets $\triangle(\hat{v}_1, \hat{v}_2, \hat{v}_3)$ on $\partial \boldsymbol{M}$ with stacked corners $\hat{\boldsymbol{v}}$.
+Differentiating any smooth surface objective $\mathcal{L}(\boldsymbol{M}, \boldsymbol{M}_T)$ with respect to $\boldsymbol{\theta}$ therefore factors into three sparse matrices:
+\begin{equation}
+  \nabla_{\boldsymbol{\theta}} \mathcal{L}
+  = \left(\frac{\partial \boldsymbol{v}}{\partial \boldsymbol{\theta}}\right)^{\!\top}
+    \left(\frac{\partial \hat{\boldsymbol{v}}}{\partial \boldsymbol{v}}\right)^{\!\top}
+    \nabla_{\hat{\boldsymbol{v}}} \mathcal{L}.
+  \label{ch5:eq:chain_rule}
+\end{equation}
+Evaluating \cref{ch5:eq:chain_rule} from right to left accumulates corner forces onto the $N$ primitive vertices and pulls them back onto all $K$ source literals in a single sparse pass whose cost is independent of $K$.
+This automatically respects shared variables, loops, and symmetry expressions without an external constraint solver.
+
+\noindent\textbf{Factor 1: Unsigned Surface Distance on Raw Meshes ($\nabla_{\hat{\boldsymbol{v}}} \mathcal{L}$).}
+To optimize directly on raw, open, thin-sheet, or non-manifold target meshes without heuristic watertight repair~\cite{huang2020manifoldplus,hu2022tetwild}, we define $\mathcal{L}(\boldsymbol{M}, \boldsymbol{M}_T)$ as the symmetric area-averaged unsigned point-to-surface distance:
+\begin{equation}
+  \mathcal{L}(\boldsymbol{M}, \boldsymbol{M}_T)
+  = \frac{1}{2\mathcal{A}_M}\int_{\partial \boldsymbol{M}} d(x, \partial \boldsymbol{M}_T)\,\mathrm{d}S
+  + \frac{1}{2\mathcal{A}_T}\int_{\partial \boldsymbol{M}_T} d(y, \partial \boldsymbol{M})\,\mathrm{d}S,
+  \label{ch5:eq:usd}
+\end{equation}
+where $d(x, \partial \boldsymbol{M}) = \min_{z \in \partial \boldsymbol{M}} \|x - z\|_2$ is evaluated via exact triangle bounding-volume hierarchies with unit gradient $\nabla_x d(x, \partial \boldsymbol{M}) = (x - \pi_{\partial\boldsymbol{M}}(x))/\|x - \pi_{\partial\boldsymbol{M}}(x)\|_2$, and $\mathcal{A}_M, \mathcal{A}_T$ denote surface areas.
+Subdividing each compiled facet $f$ into quadrature sub-triangles and sampling $S$ area-weighted target points produces forward pulls, area-normalization terms, and reverse closest-point pulls onto facet corners $\hat{v}_{f,j}$.
+At Boolean seam vertices shared by multiple primitive planes, incident corner forces are projected onto the span of incident facet normals via a Moore--Penrose pseudoinverse so each vertex and parent-face pair receives a well-defined entry in $\nabla_{\hat{\boldsymbol{v}}} \mathcal{L}$.
+
+\noindent\textbf{Factor 2: Exact Provenance across Boolean Clipping ($\partial \hat{\boldsymbol{v}} / \partial \boldsymbol{v}$).}
+The main obstacle in differentiating constructive code is that discrete Booleans create new intersection vertices along seams.
+Crucially, however, clipping slices planar primitive faces into smaller flat polygons without bending them~\cite{zhou2016meshboolean,manifold3d}.
+By tagging every primitive face before Boolean execution, each surviving corner $\hat{v}$ traces back to its coplanar parent triangle $\triangle(v_1, v_2, v_3)$ with normal $\boldsymbol{n}$ and satisfies $\hat{v} = \sum_{j=1}^3 w_j(\boldsymbol{\theta}) v_j$ with $\sum_{j=1}^3 w_j = 1$.
+Differentiating with respect to $\boldsymbol{\theta}$ separates vertex motion into face-carried and in-plane sliding components~\cite{chen2008shape}:
+\begin{equation}
+  \frac{\partial \hat{v}}{\partial \boldsymbol{\theta}}
+  = \underbrace{\sum_{j=1}^{3} w_j\,\frac{\partial v_j}{\partial \boldsymbol{\theta}}}_{\text{carried by parent plane}}
+  + \underbrace{\sum_{j=1}^{3} v_j\,\frac{\partial w_j}{\partial \boldsymbol{\theta}}}_{\text{in-plane sliding}}.
+  \label{ch5:eq:cut_motion}
+\end{equation}
+Because $\sum_{j=1}^3 \partial w_j / \partial \boldsymbol{\theta} = \boldsymbol{0}$, the sliding term equals $\sum_{j=2}^3 (v_j - v_1)\,\partial w_j / \partial \boldsymbol{\theta}$, which is orthogonal to $\boldsymbol{n}$ and sweeps zero normal displacement.
+Holding $(w_1, w_2, w_3)$ fixed per gradient step therefore recovers the exact normal-carrying Jacobian blocks $\partial \hat{v} / \partial v_j = w_j \boldsymbol{I}_3$ while avoiding singular edge--face intersection derivatives at grazing angles.
+Any primitive completely clipped away leaves no surviving facet and naturally receives zero gradient.
+
+\noindent\textbf{Factor 3: Sparse Forward-Mode AD to Literals ($\partial \boldsymbol{v} / \partial \boldsymbol{\theta}$) and In-Place Write-Back.}
+Executing the source script under sparse forward-mode automatic differentiation~\cite{griewank2008evaluating} attaches a unit tangent $\boldsymbol{e}_k$ to every parsed numeric literal $\theta_k$ (including leading minus signs).
+Exact tangents propagate through arithmetic, constructive primitives, extrusions, revolutions, lofts, convex hulls, Minkowski sums, bevels, and fillets, with curved tessellation counts pinned during a step.
+After $T_{\mathrm{fit}}=25$ steps of lever-normalized Adam (default base rate $\eta=0.3$\,mm), the converged literals $\boldsymbol{\theta}^{+}$ are written back strictly to their recorded character spans as a literal-only diff~\cite{chugh2016sketchnsketch}, keeping all function names, comments, loops, and modular part hierarchies intact.
+
+\subsection{Interleaved Structural Evolution}
+\label{ch5:sec:evolution}
+
+Under a fixed structure graph $\boldsymbol{G}$, literal calibration aligns dimensions tightly but cannot invent missing sub-parts, alter Boolean operators, or rescue fully occluded primitives.
+Any residual discrepancy between $\boldsymbol{M}^{+}$ and $\boldsymbol{M}_T$ after calibration therefore reveals a genuine discrete structural flaw.
+To convert post-calibration 3D residuals into targeted module-level edits for the outer loop, we combine three mechanisms inside a coding-agent harness.
+
+\noindent\textbf{Multi-Lattice Voxel-Based Surface IoU ($\mathcal{M}$).}
+Area-averaged distance dilutes small unbuilt appendages, while volumetric IoU breaks on open or thin-walled general meshes.
+We therefore define the structural score $\mathcal{M}(\boldsymbol{M}^{+}, \boldsymbol{M}_T)$ as Surface IoU.
+Clipping every raw triangle against an origin-anchored voxel lattice marks cells crossed with positive surface area, requiring neither closure nor consistent face orientation.
+Averaging cell IoU across $3$ voxel spacings $h \in \{0.5, 1.0, 2.0\}$\,mm and $4$ fractional grid phases ($12$ lattices total) removes grid-alignment bias.
+
+\noindent\textbf{Target-to-Source Attribution via 3D Part Painting.}
+Because $\boldsymbol{M}_T$ arrives as an unlabeled triangle mesh, in Step~1 of \cref{ch5:fig:method} the agent inspects axial cross-section profiles (flagging $>25\%$ area jumps or topology changes) together with multi-view renders.
+It then paints $\boldsymbol{M}_T$ on a $0.5$\,mm scoring-side voxel canvas using 3D box, cylinder, and prism brushes plus nearest-label fill into $M$ disjoint named regions (\eg, \texttt{head}, \texttt{horns}, \texttt{wings}), which can be split or merged across rounds.
+Extending each label by proximity up to $3$\,mm establishes a fixed spatial partition shared across all candidate versions.
+Assigning every surface cell on the 12 lattices to its owning region yields an exact additive decomposition of post-calibration error:
+\begin{equation}
+  1 - \mathcal{M}(\boldsymbol{M}^{+}, \boldsymbol{M}_T)
+  = \sum_{m=1}^{M} e_m
+  = \sum_{m=1}^{M} \!\left(e_m^{\mathrm{miss}} + e_m^{\mathrm{exc}}\right).
+  \label{ch5:eq:attribution}
+\end{equation}
+Ranking regions worst-first by local region IoU and missing share $e_m^{\mathrm{miss}} \ge 0$ explicitly surfaces even small unbuilt appendages at zero IoU that might be missed in 2D renders.
+
+\noindent\textbf{Source-to-Target Attribution via Part Provenance and Calibrated Branching.}
+To trace protruding excess cells $e_m^{\mathrm{exc}} \ge 0$ back to the offending code modules, the agent wraps semantic components in named \texttt{part("name", ...)} blocks (supporting nested \texttt{outer/inner} paths).
+Compiler face tags carry each leaf's part identity across Boolean clipping onto every surviving triangle of $\partial \boldsymbol{M}^{+}$ and immediately flag hidden zero-area parts.
+Each excess cell inherits the \texttt{part} of its largest clipped facet piece.
+Recomputing 12-lattice $\mathcal{M}$ with a single part's excess removed or nearby missing cells filled yields exact single-part counterfactual gains $(\Delta \mathcal{M}^{\mathrm{exc}}, \Delta \mathcal{M}^{\mathrm{miss}})$.
+Because the painted region partition is version-invariant, comparing regional cell counts across the persistent candidate pool $\boldsymbol{H}$ also predicts exact cross-version transplant gains.
+
+Inside a sandboxed coding-agent session equipped with six domain skills and four on-demand tools (\texttt{mesh\_query}, \texttt{mesh\_view}, \texttt{label\_paint}, and \texttt{cad\_run}, with $\boldsymbol{M}_T$ strictly isolated from the compiler), each round branches $B$ structural variants targeting the worst regions or highest-gain modules.
+Every variant is calibrated before scoring, and the champion is updated deterministically via $\boldsymbol{P}^* = \arg\max_{\boldsymbol{P} \in \boldsymbol{H}} \mathcal{M}(\mathcal{C}(\boldsymbol{P}), \boldsymbol{M}_T)$ so exploratory edits never regress the best program.
+
+\section{Experiments}
+\label{ch5:sec:experiments}
+
+\subsection{Experimental Setup}
+\label{ch5:sec:setup}
+
+\noindent\textbf{Benchmarks and Metrics.}
+We evaluate \revmesh on both clean industrial solids and open-category general 3D meshes.
+ABC-Hard consists of $200$ hard industrial CAD models selected from ABC~\cite{koch2019abc} via farthest-point sampling on multi-view DINOv3 ViT-B features~\cite{simeoni2025dinov3}.
+Scenario-3D comprises $124$ diverse general meshes from the Scenario 3D Collection~\cite{scenario2025collection}, covering characters, creatures, vehicles, buildings, and props, including $63$ closed manifold and $61$ open or non-manifold targets.
+Every target mesh is centered at the origin ($z$-axis up) with its longest bounding-box dimension normalized to $100$\,mm.
+All compiled outputs are scored directly without post-hoc alignment using five metrics: 12-lattice Surface IoU (Surf.), symmetric Chamfer Distance (CD, in mm over $10^5$ surface samples), F-score at 1\,mm (F@1), exact Volume IoU (Vol., on 199 common ABC-Hard solids), and 10-view foreground normal-map SSIM.
+
+\noindent\textbf{Baselines.}
+We compare \revmesh against four learned decoders (MeshCoder~\cite{dai2025meshcoder}, CAD-Recode v1.5~\cite{rukhovich2025cadrecode}, cadrille~\cite{kolodiazhnyi2026cadrille}, and CADENA~\cite{kabisov2026cadena}) and three coding agents (CADFather~\cite{savrasov2026cadfather}, CAD-Assistant~\cite{mallis2025cadassistant}, and Codex CLI~\cite{openai2025codex}).
+CAD-Assistant, Codex CLI, and \revmesh share the same GPT-6.1-Sol backbone, target-mesh access, and round-by-round score feedback.
+Strict compiler sandboxing blocks mesh imports and file reads so no method can copy $\boldsymbol{M}_T$.
+
+\subsection{Main Quantitative and Qualitative Results}
+\label{ch5:sec:main_results}
+
+We first verify whether bilevel symbolic--numeric decoupling outperforms learned decoders and unguided coding agents on industrial CAD solids and open-category general meshes, then inspect round-by-round progression and qualitative error maps.
+
+\input{tables/ch5_revmesh/main-results}
+
+\noindent\textbf{Quantitative Performance.}
+\Cref{ch5:tab:main} shows that \revmesh leads all learned decoders and coding agents on every metric across both benchmarks, with the largest margin on open-category general assets.
+On ABC-Hard, \revmesh reaches $0.854$ Surface IoU, $0.089$\,mm CD, $0.997$ F@1, $0.931$ exact Volume IoU (versus $0.877$ for CAD-Assistant and $0.838$ for Codex CLI), and $0.897$ normal SSIM.
+These gains eliminate the sub-millimeter alignment offsets where discrete token edits stall on hole centers and contact seams.
+On Scenario-3D, learned decoders drop steeply ($\text{Surf.\ IoU} \leq 0.202$) because single-pass prediction cannot generalize to unseen multi-part categories or open non-watertight shells.
+Coding agents generalize much better (Codex CLI achieves $0.439$ Surf.\ IoU), yet hit an early precision ceiling without analytic 3D gradients.
+Combining differentiable literal calibration with bidirectional structural evolution lifts Scenario-3D Surface IoU to $0.688$ ($+0.249$ over Codex CLI), reduces Chamfer Distance nearly $3\times$ ($0.832 \to 0.305$\,mm), raises F@1 from $0.740$ to $0.936$, and improves normal SSIM from $0.392$ to $0.535$.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.74\textwidth]{ch5_revmesh/progression-general.pdf}
+  \caption[Round-by-round refinement progression on Scenario-3D.]{\textbf{Round-by-round refinement progression on Scenario-3D.} Tracking best-so-far Surface IoU with $95\%$ confidence intervals shows that \revmesh starts substantially higher at Round~1 via painted part decomposition and literal calibration, and continues climbing through targeted bidirectional module edits.}
+  \label{ch5:fig:progression}
+\end{figure}
+
+Tracking best-so-far Surface IoU across scored refinement rounds on Scenario-3D (\cref{ch5:fig:progression}) reveals how these gains arise.
+\revmesh starts well ahead at Round~1 because 3D part painting anchors a modular blueprint and analytic calibration snaps rough initial dimensions onto $\boldsymbol{M}_T$.
+It then climbs steadily over subsequent rounds as bidirectional attribution directs revisions to the highest-error modules.
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\textwidth]{ch5_revmesh/qualitative-general.jpg}
+  \caption[Qualitative comparison across seven Scenario-3D objects and one ABC-Hard mechanical bracket.]{\textbf{Qualitative comparison on Scenario-3D and ABC-Hard.} We show seven general Scenario-3D assets and one ABC-Hard bracket (bottom row), alongside a single-view Codex variant without $\boldsymbol{M}_T$ access (rightmost column). Each entry displays clay shading (left), surface normals (right), and a target-mesh error inset colored from $0$ to $2$\,mm.}
+  \label{ch5:fig:qualitative}
+\end{figure}
+
+\noindent\textbf{Qualitative Comparison.}
+\Cref{ch5:fig:qualitative} compares reconstructions across seven Scenario-3D assets and one ABC-Hard bracket.
+cadrille, CADENA, and CADFather reduce articulated characters to coarse blocks and cylinders.
+Codex 1-view exhibits severe depth and scale drift without 3D grounding.
+Even with direct $\boldsymbol{M}_T$ access, Codex CLI leaves faceted limbs on the chef, blunted spikes and horns on the crystal golem and triceratops, drifted thin spears on the amphibian, smoothed skull teeth, and shifted cylindrical holes on the mechanical bracket.
+In contrast, \revmesh aligns crisp through-holes, flush seams, and delicate organic features tightly onto $\boldsymbol{M}_T$ (uniformly blue error insets) while preserving clean, modular part definitions.
+
+\subsection{Ablations and Diagnostic Studies}
+\label{ch5:sec:ablations}
+
+To verify each component of \revmesh, we ablate its two bilevel pillars, compare our single-pass analytic gradient against zero-order estimators, test unsigned surface distance on raw versus repaired meshes, and examine backbone robustness and runtime cost.
+
+\input{tables/ch5_revmesh/ablation-core}
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=0.88\textwidth]{ch5_revmesh/fit-literals.png}
+  \caption[Qualitative ablation of differentiable literal fitting and semantic evolution harness.]{\textbf{Qualitative ablation of literal fitting and the evolution harness.} Results on Scenario-3D isolate continuous literal calibration (w/o Fitting) and the bidirectional evolution harness (w/o Harness), confirming that both pillars are mutually reinforcing.}
+  \label{ch5:fig:fit_literals}
+\end{figure}
+
+\noindent\textbf{Core Pillars: Literal Fitting vs.\ Evolution Harness.}
+\Cref{ch5:tab:ablation_core,ch5:fig:fit_literals} isolate \revmesh's inner and outer loops on Scenario-3D under identical backbone and target-mesh access.
+Replaying champion structural edits without calibration diffs (w/o Fitting) drops Surface IoU from $0.688$ to $0.583$ and raises CD from $0.305$ to $0.494$\,mm.
+Even when discrete topology is sound, LLM-guessed numeric literals leave millimetric offsets that accumulate into split seams and shifted sub-parts.
+Conversely, equipping unguided Codex CLI with our exact calibration engine (w/o Harness) drops Surface IoU further to $0.536$ (CD $0.604$\,mm).
+Without painted part regions, provenance attribution, and calibrate-before-select discipline, the agent overlooks small missing features and prematurely discards strong topologies scored at uncalibrated numbers.
+
+\input{tables/ch5_revmesh/ablation-fd-hparams}
+
+\noindent\textbf{Analytic Gradients vs.\ Zero-Order Estimators.}
+We next benchmark our single-pass analytic adjoint against zero-order estimators across ten programs spanning $K \in [6, 428]$ movable literals (\cref{ch5:tab:fd,ch5:fig:fd_scaling}).
+Central and Forward finite differences scale linearly with $K$ (log-log CPU slope $+0.96$), whereas our sparse adjoint stays independent of $K$ (slope $-0.21$).
+On a $428$-literal assembly, analytic gradients match Central FD in direction (median cosine similarity $0.999$) and 25-step accuracy ($0.838$ vs.\ $0.837$ IoU) while cutting per-step CPU time by $490\times$ ($192.7$\,s to $0.40$\,s).
+Two-point SPSA stays fast ($0.20$\,s/step) but suffers noisy gradient directions (cosine similarity $0.136$) and stalls at $0.676$ IoU.
+
+\begin{figure}[tb]
+  \centering
+  \begin{subfigure}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch5_revmesh/fd-cost-vs-n.png}
+    \caption{Per-step CPU scaling vs.\ literal count $K$.}
+    \label{ch5:fig:fd_cost}
+  \end{subfigure}%
+  \hfill
+  \begin{subfigure}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{ch5_revmesh/fd-iou-vs-cpu.png}
+    \caption{IoU convergence vs.\ wall-clock CPU time ($K=428$).}
+    \label{ch5:fig:fd_iou}
+  \end{subfigure}
+  \caption[Scaling and convergence comparison of analytic literal gradients against zero-order estimators.]{\textbf{Analytic literal gradients versus zero-order estimators.} Across $K \in [6, 428]$ movable literals, our single-pass analytic adjoint stays constant-cost in $K$ and achieves a $490\times$ speedup over Central FD at $K=428$ with identical optimization accuracy.}
+  \label{ch5:fig:fd_scaling}
+\end{figure}
+
+\noindent\textbf{Calibration Objective, Raw Meshes vs.\ Watertight Repair, and Hyperparameters.}
+\Cref{ch5:tab:ablation_obj} verifies why calibration operates directly on raw meshes under unsigned surface distance.
+Over 25 steps across all 124 initial Scenario-3D scripts, symmetric unsigned surface distance ($0.580$ Surf.\ IoU, $0.480$\,mm CD) outperforms both squared Chamfer ($0.549$, which shrinks thin parts due to vanishing near-contact gradients) and volumetric $1 - \mathrm{IoU}$ ($0.557$, which thickens open thin shells via spurious interior winding volumes).
+Moreover, calibrating directly on raw open meshes from Toys4K~\cite{stojanov2021toys4k} outperforms every heuristic watertight repair pipeline at zero preprocessing cost.
+Repair pipelines lose $-0.014$ (fTetWild~\cite{hu2022tetwild}), $-0.044$ (Screened Poisson~\cite{kazhdan2013screened}), $-0.097$ (voxel flood fill), and $-0.120$ (ManifoldPlus~\cite{huang2020manifoldplus}) due to hallucinated solid caps and eroded sheets.
+\Cref{ch5:tab:hparams} further shows that $T_{\mathrm{fit}}=25$ steps recovers $90\%$ of the 50-step gain on ABC-Hard and $83\%$ on Scenario-3D at roughly half the runtime, with flat sensitivity for $\eta \ge 0.3$\,mm.
+
+\input{tables/ch5_revmesh/ablation-backbone-cost}
+
+\noindent\textbf{Backbone Robustness and Computational Cost.}
+\Cref{ch5:tab:backbone} compares GPT-6.1-Sol against the open-weight DeepSeek-V4.1-Flash model under the 6-run protocol.
+Because analytic literal calibration and structured attribution absorb minor numeric and spatial slips, \revmesh degrades minimally when switching to the open-weight backbone ($-0.029$ Surf.\ IoU on ABC-Hard and $-0.009$ on Scenario-3D), still outperforming GPT-6.1-Sol Codex CLI on ABC-Hard ($0.825$ vs.\ $0.792$).
+In contrast, CAD-Assistant drops sharply ($-0.198$ on ABC-Hard and $-0.098$ on Scenario-3D).
+\Cref{ch5:tab:token_cost} reports per-object token and runtime budgets: with $92\%$ prompt-cache hit rates, \revmesh averages $21.6$\,min (with the lowest output tokens at $13.8$K) on ABC-Hard and $39.4$\,min on open-ended Scenario-3D assets.
+
+\section{Conclusion}
+\label{ch5:sec:conclusion}
+
+In this chapter, we presented \revmesh, a bilevel proceduralization framework that combined coding agents with differentiable source-code literals to lift general raw 3D meshes into compact, modular, editable programs.
+By differentiating compiled surfaces analytically across discrete Boolean clipping back to source-code literals under an unsigned surface distance, \revmesh calibrated hundreds of continuous parameters in place without modifying code topology or requiring watertight repair.
+Paired with bidirectional semantic-level error attribution over agent-painted part regions and compiler part provenance, \revmesh outperformed learned decoders and coding agents across both industrial CAD solids and open-category general meshes.
+
+\noindent\textbf{Limitations.}
+Two limitations remain for future work.
+First, fine organic details such as facial expressions, flowing cloth folds, and hair remain difficult to represent concisely with constructive primitives alone.
+Second, selecting champions purely by geometric overlap can occasionally favor verbose scripts over cleaner abstractions without explicit code-complexity gating.
+Together with Chapters~\ref{chap:scaledreamer}--\ref{chap:oreo}, \revmesh completes our progression from image diffusion distillation to coding agents.
+In Chapter~\ref{chap:conclusion}, we summarize the conclusions of this thesis, analyze cross-chapter trade-offs, and discuss directions for future research.

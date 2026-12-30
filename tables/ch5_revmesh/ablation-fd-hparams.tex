@@ -1,0 +1,39 @@
+\begin{table}[tb]
+  \centering
+  \footnotesize
+  \caption[Analytic literal gradients versus zero-order estimators and calibration hyperparameter sensitivity.]{\textbf{Analytic literal gradients versus zero-order estimators and hyperparameter sensitivity.} (a) Scaling across $K \in [6, 428]$ movable literals, showing log-log CPU scaling slope \wrt $K$, median directional cosine similarity to the analytic gradient, and 25-step calibration on a $428$-literal program starting from $0.675$ IoU. (b) Single-pass calibration sensitivity (volume IoU over 40 parts per dataset) to step budget $T_{\mathrm{fit}}$ and base step size $\eta$.}
+  \label{ch5:tab:fd_and_hparams}
+  \begin{subtable}[t]{\textwidth}
+    \centering
+    \caption{Analytic adjoint gradient vs.\ zero-order estimators.}
+    \label{ch5:tab:fd}
+    \setlength{\tabcolsep}{5.5pt}
+    \begin{tabular}{@{}lcccc@{}}
+      \toprule
+      \textbf{Estimator} & \textbf{Builds / Step} & \textbf{Cost Slope} & \textbf{Cos.\ Sim.} & \textbf{$K=428$: s/step / IoU} \\
+      \midrule
+      Central FD & $2K$ & $+0.96$ & 0.999 & 192.7\,s / 0.837 \\
+      Forward FD & $K$ & $+0.96$ & 0.997 & 100.5\,s / 0.836 \\
+      SPSA & $2$ & $-0.17$ & 0.136 & 0.20\,s / 0.676 \\
+      \textbf{Analytic (Ours)} & \best{1} & \best{$-0.21$} & \best{1.000} & \best{0.40\,s / 0.838} \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+  \par\smallskip
+  \begin{subtable}[t]{\textwidth}
+    \centering
+    \caption{Sensitivity to step budget $T_{\mathrm{fit}}$ and base step size $\eta$ (defaults: $T_{\mathrm{fit}}=25$, $\eta=0.3$\,mm).}
+    \label{ch5:tab:hparams}
+    \setlength{\tabcolsep}{7pt}
+    \begin{tabular}{@{}lccccccc@{}}
+      \toprule
+      & \multicolumn{4}{c}{\textbf{$T_{\mathrm{fit}}$ ($\eta = 0.3$\,mm)}} & \multicolumn{3}{c}{\textbf{$\eta$ in mm ($T_{\mathrm{fit}} = 25$)}} \\
+      \cmidrule(lr){2-5} \cmidrule(l){6-8}
+      \textbf{Dataset} & $0$ & $10$ & $25$ & $50$ & $0.1$ & $0.3$ & $0.5$ \\
+      \midrule
+      ABC-Hard (40) & 0.873 & 0.910 & 0.920 & 0.925 & 0.921 & 0.920 & 0.921 \\
+      Scenario-3D (40) & 0.642 & 0.719 & 0.747 & 0.768 & 0.720 & 0.747 & 0.757 \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+\end{table}

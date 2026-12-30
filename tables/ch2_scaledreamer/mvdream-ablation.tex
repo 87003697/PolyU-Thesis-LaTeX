@@ -1,0 +1,18 @@
+\begin{table}[htbp]
+  \centering
+  \caption[Comparison and ablation with MVDream and Triplane-Transformer on DL17k.]{\textbf{Comparison and ablation with MVDream and Triplane-Transformer on DL17k.} We compare MVDream's CFG-rescaled SDS (SDS$^*$) against ASD variants using Triplane-Transformer as the 3D generator and MVDream as the diffusion prior.}
+  \label{ch2:tab:mvdream_ablation}
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}lllcc@{}}
+    \toprule
+    \textbf{Method} & \textbf{Shift Strategy} & \textbf{Parameter} & \textbf{Sim $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+    \midrule
+    SDS$^*$~\cite{shi2023mvdream} & -- & -- & 0.200 & 0.159 \\
+    \midrule
+    \multirow{3}{*}{ASD (Ours)} & Deterministic: $\Delta t = \eta(t - T_{\mathrm{min}})$ & $\eta = 0.1$ & 0.205 & 0.231 \\
+    & \multirow{2}{*}{Stochastic: $\Delta t \sim \mathcal{U}[0, \eta(t - T_{\mathrm{min}})]$} & $\eta = 0$ & 0.213 & 0.293 \\
+    & & $\eta = 0.1$ & \best{0.219} & \best{0.294} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

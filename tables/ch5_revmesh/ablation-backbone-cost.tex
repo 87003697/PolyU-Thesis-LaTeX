@@ -1,0 +1,53 @@
+\begin{table}[tb]
+  \centering
+  \footnotesize
+  \renewcommand{\arraystretch}{0.96}
+  \caption[Backbone model robustness and token/time cost comparison for coding agents.]{\textbf{Backbone robustness and per-object token/time cost.} (a) Robustness across proprietary (GPT-6.1-Sol) and open-weight (DeepSeek-V4.1-Flash) backbones under the 6-run protocol (averaged over objects where both backbones produced a mesh). (b) Mean per-object token consumption and wall-clock minutes on GPT-6.1-Sol.}
+  \label{ch5:tab:backbone_and_cost}
+  \begin{subtable}[t]{\textwidth}
+    \centering
+    \caption{Backbone robustness (GPT = GPT-6.1-Sol, DS = DeepSeek-V4.1-Flash).}
+    \label{ch5:tab:backbone}
+    \setlength{\tabcolsep}{6.5pt}
+    \begin{tabular}{@{}llccccc@{}}
+      \toprule
+      \textbf{System} & \textbf{Backbone} & Surf.$\uparrow$ & CD$\downarrow$ & F@1$\uparrow$ & SSIM$\uparrow$ & Vol.$\uparrow$ \\
+      \midrule
+      \multicolumn{7}{@{}l}{\emph{ABC-Hard}} \\
+      \textbf{\revmesh} & GPT & \best{0.854} & \best{0.089} & \best{0.997} & \best{0.897} & \best{0.931} \\
+      \textbf{\revmesh} & DS & 0.825 & 0.267 & 0.983 & 0.851 & 0.901 \\
+      CAD-Assistant & GPT & 0.672 & 0.417 & 0.888 & 0.746 & 0.764 \\
+      CAD-Assistant & DS & 0.474 & 1.177 & 0.741 & 0.632 & 0.478 \\
+      \midrule
+      \multicolumn{7}{@{}l}{\emph{Scenario-3D (6-run protocol)}} \\
+      \textbf{\revmesh} & GPT & \best{0.613} & \best{0.455} & \best{0.899} & \best{0.478} & -- \\
+      \textbf{\revmesh} & DS & 0.605 & 0.506 & 0.884 & 0.445 & -- \\
+      CAD-Assistant & GPT & 0.259 & 1.755 & 0.510 & 0.307 & -- \\
+      CAD-Assistant & DS & 0.161 & 2.346 & 0.358 & 0.276 & -- \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+  \par\smallskip
+  \begin{subtable}[t]{\textwidth}
+    \centering
+    \caption{Mean tokens and wall-clock time per object on GPT-6.1-Sol.}
+    \label{ch5:tab:token_cost}
+    \setlength{\tabcolsep}{8pt}
+    \begin{tabular}{@{}lrrrr@{}}
+      \toprule
+      \textbf{Agent} & \textbf{Input} & \textbf{Cache Hit} & \textbf{Output} & \textbf{Time (min)} \\
+      \midrule
+      \multicolumn{5}{@{}l}{\emph{ABC-Hard}} \\
+      CAD-Assistant & 0.15M & 19\% & 20.8K & 15.4 \\
+      Codex CLI & 1.23M & 69\% & 21.9K & 27.9 \\
+      \textbf{\revmesh} & 2.11M & 92\% & 13.8K & 21.6 \\
+      \midrule
+      \multicolumn{5}{@{}l}{\emph{Scenario-3D}} \\
+      CAD-Assistant & 0.26M & 21\% & 30.0K & 25.8 \\
+      Codex CLI & 1.96M & 97\% & 17.0K & 24.6 \\
+      Codex CLI + Calibration & 2.46M & 98\% & 14.8K & 30.7 \\
+      \textbf{\revmesh} & 6.25M & 92\% & 23.7K & 39.4 \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+\end{table}

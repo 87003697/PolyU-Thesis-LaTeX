@@ -1,0 +1,33 @@
+\begin{table}[tb]
+  \centering
+  \small
+  \caption[Prompt selection study for Reinforced Editing.]{\textbf{Prompt selection study for Reinforced Editing.} Evaluated on the Conceptual Design Dataset ($N=12$, $N_e=9$, $w=4$), the minimal two-phrase prompt ``Rotate the camera. White background.'' delivers the strongest semantic gain while maintaining tight viewpoint alignment.}
+  \label{ch4:tab:prompt_ablation}
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    \textbf{Text Prompt} & \textbf{$\Delta$CLIP $\uparrow$} & \textbf{$\Delta$DINO $\uparrow$} & \textbf{Mask IoU $\uparrow$} \\
+    \midrule
+    \multicolumn{4}{@{}l}{\textit{Fidelity-only instructions}} \\
+    Super resolution of the input image & +0.0209 & +0.0371 & 0.9398 \\
+    Enrich the detail given the reference image & +0.0171 & +0.0250 & 0.9469 \\
+    Add the appearance of image 1 & +0.0233 & +0.0346 & 0.9406 \\
+    \midrule
+    \multicolumn{4}{@{}l}{\textit{Viewpoint-change instructions}} \\
+    Move the camera & +0.0277 & +0.0398 & 0.9406 \\
+    Obtain another side view & +0.0250 & +0.0341 & 0.9330 \\
+    Generate a novel view & +0.0161 & +0.0264 & 0.9437 \\
+    Move the camera to a novel view & +0.0268 & +0.0387 & 0.9408 \\
+    \midrule
+    \multicolumn{4}{@{}l}{\textit{Full 3D reinterpretation}} \\
+    Generate a 3D model of the image & $-0.0274$ & +0.0062 & 0.9455 \\
+    \midrule
+    \multicolumn{4}{@{}l}{\textit{``Rotate the camera'' variants}} \\
+    Rotate the camera & +0.0314 & +0.0371 & 0.9402 \\
+    Rotate the camera. Consistent Lightening & +0.0204 & +0.0357 & 0.9417 \\
+    Rotate the camera. Consistent visual style & +0.0206 & +0.0310 & 0.9428 \\
+    Rotate the camera. Consistent concept design & +0.0265 & +0.0316 & 0.9422 \\
+    \textbf{Rotate the camera. White background. (Ours)} & \best{+0.0339} & \best{+0.0387} & \best{0.9411} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

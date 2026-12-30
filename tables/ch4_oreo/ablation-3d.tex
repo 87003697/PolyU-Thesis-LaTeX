@@ -1,0 +1,40 @@
+\begin{table}[tb]
+  \centering
+  \footnotesize
+  \caption[Ablation study on 3D generator post-training design choices and compute overhead in OREO.]{\textbf{Ablation on 3D post-training designs and compute overhead.} (a) Ablation of OREO's three core 3D training designs on the Conceptual Design Dataset; removing any single design drops performance below Pretrained Trellis. (b) Per-iteration training cost breakdown comparing sequential versus asynchronous 2D editing.}
+  \label{ch4:tab:ablation_and_cost}
+  \begin{subtable}[t]{0.48\textwidth}
+    \centering
+    \caption{3D generator optimization ablation.}
+    \label{ch4:tab:ablation_3d}
+    \setlength{\tabcolsep}{2.8pt}
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      \textbf{Method / Variant} & \textbf{CLIP $\uparrow$} & \textbf{DINO $\uparrow$} \\
+      \midrule
+      Pretrained Trellis & 0.7613 & 0.7916 \\
+      \midrule
+      \textbf{Full OREO (Ours)} & \best{0.7834} & \best{0.8065} \\
+      w/ Off-policy Rollout & 0.7279 & 0.7613 \\
+      w/ Pixel-MSE Supervision & 0.6617 & 0.6982 \\
+      w/ DMD (Score Distill.) & 0.5393 & 0.5486 \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}%
+  \hfill
+  \begin{subtable}[t]{0.50\textwidth}
+    \centering
+    \caption{Per-iteration post-training overhead.}
+    \label{ch4:tab:compute_overhead}
+    \setlength{\tabcolsep}{3pt}
+    \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.48\linewidth}@{}}
+      \toprule
+      \textbf{Component} & \textbf{Observed Cost} \\
+      \midrule
+      Generator update & $\sim$22\,s/iter (rollout, render, backward) \\
+      Editor (sequential) & $\sim$81\% of total iter time ($\sim5\times$ slowdown) \\
+      Editor (async service) & $\sim$45\% effective wait (overlapped with next batch) \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+\end{table}

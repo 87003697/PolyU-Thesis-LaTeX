@@ -1,0 +1,19 @@
+\begin{table}[htbp]
+  \centering
+  \caption[Quantitative comparison on DF415, AT2520, and CP100k with 3DConv-net.]{\textbf{Quantitative comparison on DF415, AT2520, and CP100k with 3DConv-net.} Results evaluate prompt-amortized text-to-3D synthesis across three prompt corpora of increasing scale. The symbol $\times$ indicates training divergence caused by numerical instability.}
+  \label{ch2:tab:3dconv}
+  \small
+  \setlength{\tabcolsep}{7pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    \multirow{2}{*}{\textbf{Method}} & \multicolumn{2}{c}{\textbf{DF415}} & \multicolumn{2}{c}{\textbf{AT2520}} & \multicolumn{2}{c}{\textbf{CP100k}} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(l){6-7}
+    & Sim $\uparrow$ & R@1 $\uparrow$ & Sim $\uparrow$ & R@1 $\uparrow$ & Sim $\uparrow$ & R@1 $\uparrow$ \\
+    \midrule
+    SDS~\cite{poole2022dreamfusion} & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ \\
+    CSD~\cite{yu2023text} & 0.176 & 0.062 & 0.279 & 0.037 & 0.195 & 0.108 \\
+    VSD~\cite{wang2023prolificdreamer} & 0.158 & 0.002 & 0.115 & 0.001 & 0.103 & 0.000 \\
+    \textbf{ASD (Ours)} & \best{0.237} & \best{0.276} & \best{0.285} & \best{0.058} & \best{0.199} & \best{0.117} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

@@ -1,0 +1,28 @@
+\begin{table}[tb]
+  \centering
+  \footnotesize
+  \caption[Quantitative comparison of DiffRevMesh against learned decoders and coding agents.]{\textbf{Quantitative comparison of \revmesh against learned decoders and coding agents.} We evaluate all methods on industrial CAD solids (ABC-Hard, 200 models; Vol.\ evaluated over 199 common solids) and general open-category 3D assets (Scenario-3D, 124 models).}
+  \label{ch5:tab:main}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lccccccccc@{}}
+    \toprule
+    & \multicolumn{5}{c}{\textbf{ABC-Hard (200)}} & \multicolumn{4}{c}{\textbf{Scenario-3D (124)}} \\
+    \cmidrule(lr){2-6} \cmidrule(l){7-10}
+    \textbf{Method}
+    & Surf.$\uparrow$ & CD$\downarrow$ & F@1$\uparrow$ & Vol.$\uparrow$ & SSIM$\uparrow$
+    & Surf.$\uparrow$ & CD$\downarrow$ & F@1$\uparrow$ & SSIM$\uparrow$ \\
+    \midrule
+    \multicolumn{10}{@{}l}{\emph{Learned decoders}} \\
+    MeshCoder~\cite{dai2025meshcoder} & 0.136 & 6.379 & 0.324 & 0.184 & 0.476 & 0.065 & 6.353 & 0.173 & 0.223 \\
+    CAD-Recode v1.5~\cite{rukhovich2025cadrecode} & 0.412 & 1.392 & 0.708 & 0.373 & 0.614 & 0.145 & 3.747 & 0.335 & 0.258 \\
+    cadrille~\cite{kolodiazhnyi2026cadrille} & 0.421 & 1.283 & 0.720 & 0.603 & 0.606 & 0.148 & 2.944 & 0.345 & 0.264 \\
+    CADENA~\cite{kabisov2026cadena} & 0.593 & 0.738 & 0.848 & 0.714 & 0.723 & 0.202 & 2.877 & 0.439 & 0.295 \\
+    \midrule
+    \multicolumn{10}{@{}l}{\emph{Coding agents}} \\
+    CADFather~\cite{savrasov2026cadfather} & 0.628 & 0.516 & 0.871 & 0.730 & 0.733 & 0.218 & 2.305 & 0.474 & 0.291 \\
+    CAD-Assistant~\cite{mallis2025cadassistant} & 0.847 & 0.105 & 0.917 & 0.877 & 0.889 & 0.319 & 1.746 & 0.597 & 0.342 \\
+    Codex CLI~\cite{openai2025codex} & 0.792 & 0.388 & 0.911 & 0.838 & 0.853 & 0.439 & 0.832 & 0.740 & 0.392 \\
+    \textbf{\revmesh (Ours)} & \best{0.854} & \best{0.089} & \best{0.997} & \best{0.931} & \best{0.897} & \best{0.688} & \best{0.305} & \best{0.936} & \best{0.535} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

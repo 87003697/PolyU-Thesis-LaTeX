@@ -1,0 +1,23 @@
+\begin{table}[htbp]
+  \centering
+  \caption[Quantitative quality and speed comparison for instant text-to-mesh generation.]{\textbf{Quantitative quality and speed comparison for instant text-to-mesh generation.} Results are evaluated on the DreamFusion gallery (four views at $15^\circ$ elevation, $512\times512$ resolution, measured on an NVIDIA H20 GPU). The asterisk ($^*$) indicates metrics quoted from the original paper due to unavailable public weights.}
+  \label{ch3:tab:comparison}
+  \small
+  \setlength{\tabcolsep}{7pt}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    \textbf{Method} & \textbf{CLIP Score (C.S.) $\uparrow$} & \textbf{R@1 $\uparrow$} & \textbf{Latency (s) $\downarrow$} \\
+    \midrule
+    Shap-E~\cite{jun2023shap} & 55.1 & 27.1 & 13.0 \\
+    Direct3D~\cite{liu2024direct} & 60.8 & 4.33 & 16.0 \\
+    3DTopia~\cite{hong20243dtopia} & 59.7 & 11.2 & 23.7 \\
+    PI3D$^*$~\cite{liu2024pi3d} & 65.9 & 25.2 & 3.00 \\
+    GVGEN~\cite{he2024gvgen} & 51.1 & 2.44 & 49.2 \\
+    LN3Diff~\cite{lan2024ln3diff} & 55.9 & 5.09 & 8.16 \\
+    LGM~\cite{tang2024lgm} & 67.4 & 28.3 & 56.1 \\
+    \midrule
+    \textbf{TriplaneTurbo (PRD, 360K)} & \runnerup{68.2} & \runnerup{32.3} & \best{1.23} \\
+    \textbf{TriplaneTurbo (+ More Text Data)} & \best{75.1} & \best{46.0} & \best{1.23} \\
+    \bottomrule
+  \end{tabular}
+\end{table}

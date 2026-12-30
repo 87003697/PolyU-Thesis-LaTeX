@@ -1,0 +1,37 @@
+\begin{table}[tb]
+  \centering
+  \caption[Ablation studies on PRD step count $K$ and PETA adaptation design.]{\textbf{Ablation studies on PRD step count $K$ and PETA adaptation design.} Quantitative ablations on (a) the progressive denoising step count $K$ in PRD and (b) the parameter-efficient adaptation strategy in PETA, evaluated on the DreamFusion gallery.}
+  \label{ch3:tab:ablation_prd_peta}
+  \footnotesize
+  \begin{subtable}[t]{0.46\textwidth}
+    \centering
+    \caption{PRD step count $K$.}
+    \label{ch3:tab:ablation_k}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      \textbf{Configuration} & \textbf{C.S. $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+      \midrule
+      $K = 1$ & 50.9 & 14.4 \\
+      $K = 2$ & 62.6 & 22.4 \\
+      \textbf{$K = 4$ (Proposed)} & \best{68.2} & \best{32.3} \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}%
+  \hfill
+  \begin{subtable}[t]{0.52\textwidth}
+    \centering
+    \caption{SD-to-Triplane adaptation scheme.}
+    \label{ch3:tab:ablation_peta}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      \textbf{Adaptation Variant} & \textbf{C.S. $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+      \midrule
+      Full Parameter Tuning & 35.8 & 0.35 \\
+      Basic LoRA (22.6M) & 54.2 & 11.1 \\
+      \textbf{PETA (Proposed)} & \best{68.2} & \best{32.3} \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+\end{table}

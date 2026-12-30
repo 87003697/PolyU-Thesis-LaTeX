@@ -1,0 +1,54 @@
+\begin{table}[tb]
+  \centering
+  \caption[Ablation studies on multi-view teachers, dual rendering, and PETA LoRA rank.]{\textbf{Ablation studies on multi-view teachers, dual rendering, and PETA LoRA rank.} Diagnostic ablations validate (a) complementary multi-teacher supervision (SD, MV, RD), (b) dual rendering (volume rendering and mesh rasterization), and (c) the LoRA rank in PETA.}
+  \label{ch3:tab:ablation_more}
+  \footnotesize
+  \begin{subtable}[t]{0.29\textwidth}
+    \centering
+    \caption{Multi-view teachers.}
+    \label{ch3:tab:ablation_teachers}
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      \textbf{Variant} & \textbf{C.S. $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+      \midrule
+      w/o SD & 63.0 & 20.1 \\
+      w/o MV & 67.4 & 25.9 \\
+      w/o RD & 41.5 & 11.4 \\
+      \textbf{w/ All} & \best{68.2} & \best{32.3} \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}%
+  \hfill
+  \begin{subtable}[t]{0.39\textwidth}
+    \centering
+    \caption{Dual rendering.}
+    \label{ch3:tab:ablation_render}
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      \textbf{Variant} & \textbf{C.S. $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+      \midrule
+      w/o Vol.\ Render & 25.1 & 0.01 \\
+      w/o Mesh Rast. & 67.4 & 25.9 \\
+      \textbf{Joint (Ours)} & \best{68.2} & \best{32.3} \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}%
+  \hfill
+  \begin{subtable}[t]{0.30\textwidth}
+    \centering
+    \caption{PETA LoRA rank.}
+    \label{ch3:tab:ablation_rank}
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      \textbf{Rank} & \textbf{C.S. $\uparrow$} & \textbf{R@1 $\uparrow$} \\
+      \midrule
+      Rank $= 8$ & 62.9 & 15.6 \\
+      \textbf{Rank $= 16$} & \best{68.2} & \best{32.3} \\
+      Rank $= 32$ & 66.2 & 26.6 \\
+      \bottomrule
+    \end{tabular}
+  \end{subtable}
+\end{table}
